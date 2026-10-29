@@ -3,9 +3,9 @@ package res
 import (
 	"errors"
 	"fmt"
+	"go-vue-admin/global"
 	"net/http"
 	"strings"
-	"go-vue-admin/global"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
@@ -23,15 +23,6 @@ func Success(c *gin.Context, data interface{}) {
 	c.JSON(http.StatusOK, Response{
 		Code:    SuccessCode,
 		Message: SuccessMsg,
-		Data:    data,
-	})
-}
-
-// SuccessWithMessage 成功响应（自定义消息）
-func SuccessWithMessage(c *gin.Context, message string, data interface{}) {
-	c.JSON(http.StatusOK, Response{
-		Code:    SuccessCode,
-		Message: message,
 		Data:    data,
 	})
 }
@@ -54,16 +45,7 @@ func FailWithMessage(c *gin.Context, code int, message string) {
 	})
 }
 
-// FailWithData 失败响应（带数据）
-func FailWithData(c *gin.Context, code int, data interface{}) {
-	c.JSON(http.StatusOK, Response{
-		Code:    code,
-		Message: GetErrorMsg(code),
-		Data:    data,
-	})
-}
-
-// Error 错误响应（内部错误，不暴露详细信息给客户端）
+// Error 错误响应（不透传原始 err，业务消息正常返回客户端）
 func Error(c *gin.Context, err error) {
 	global.Log.Error("请求处理失败: ", err)
 	if appErr, ok := err.(*AppError); ok {
@@ -77,26 +59,7 @@ func Error(c *gin.Context, err error) {
 	// 普通错误不暴露内部信息
 	c.JSON(http.StatusOK, Response{
 		Code:    ErrorCodeInternalServer,
-		Message: ErrorMsgInternalServer,
-		Data:    nil,
-	})
-}
-
-// ErrorWithMessage 错误响应（自定义消息，用于兼容旧代码）
-func ErrorWithMessage(c *gin.Context, err error) {
-	global.Log.Error("请求处理失败: ", err)
-	if appErr, ok := err.(*AppError); ok {
-		c.JSON(http.StatusOK, Response{
-			Code:    appErr.Code,
-			Message: appErr.Message,
-			Data:    nil,
-		})
-		return
-	}
-	// 普通错误不暴露内部信息
-	c.JSON(http.StatusOK, Response{
-		Code:    ErrorCodeInternalServer,
-		Message: ErrorMsgInternalServer,
+		Message: GetErrorMsg(ErrorCodeInternalServer),
 		Data:    nil,
 	})
 }
@@ -127,15 +90,6 @@ func PageSuccess(c *gin.Context, list interface{}, total int64, page, pageSize i
 func Unauthorized(c *gin.Context, message string) {
 	c.JSON(http.StatusOK, Response{
 		Code:    ErrorCodeUnauthorized,
-		Message: message,
-		Data:    nil,
-	})
-}
-
-// Forbidden 禁止访问响应
-func Forbidden(c *gin.Context, message string) {
-	c.JSON(http.StatusOK, Response{
-		Code:    ErrorCodeForbidden,
 		Message: message,
 		Data:    nil,
 	})

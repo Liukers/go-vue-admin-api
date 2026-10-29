@@ -48,9 +48,13 @@ jwt:
   # 密钥（至少32字节，生成方式: openssl rand -base64 48）
   # release模式下使用占位符或已知弱密钥将拒绝启动
   signing-key: please-change-me-use-openssl-rand-base64-48
-  # token过期时间（小时）
+  # accessToken 过期时间（小时，支持小数如 0.02=72秒，便于测试），用于访问业务接口
+  access-token-expires-time: 2
+  # refreshToken 过期时间（小时，支持小数），用于换取新的 accessToken，建议 7 天以上
+  refresh-token-expires-time: 168
+  # 兼容旧配置：accessToken 过期时间（小时），当 access-token-expires-time 未配置时生效
   expires-time: 24
-  # token刷新时间（小时）
+  # 自动刷新缓冲时间（小时，支持小数）：accessToken 过期前多久触发无感刷新
   buffer-time: 1
   # 签发者
   issuer: go-vue-admin
@@ -71,21 +75,21 @@ casbin:
   model-path: './rbac_model.conf'
 
 # 跨域配置
-# 开发环境：allow-all: true 允许所有来源
-# 生产环境：建议设置 allow-all: false，并在 whitelist 中配置具体的前端域名
+# 开发环境：如需调试可临时将 allow-all 设为 true，但会忽略 whitelist
+# 生产环境：必须设置 allow-all: false，并在 whitelist 中配置具体的前端域名
 cors:
   mode: strict-whitelist
   whitelist:
     # 开发环境前端地址
     - allow-origin: "http://localhost:8848"
-      allow-headers: "content-type, authorization, x-requested-with"
+      allow-headers: "content-type, authorization, x-requested-with, x-refresh-token"
       allow-methods: "GET, POST, PUT, DELETE, OPTIONS"
-      expose-headers: "Content-Length, Access-Control-Allow-Origin, Access-Control-Allow-Headers, Content-Type"
+      expose-headers: "Content-Length, Access-Control-Allow-Origin, Access-Control-Allow-Headers, Content-Type, Authorization, X-Refresh-Token"
       allow-credentials: true
     # 生产环境前端地址（部署时修改）
     # - allow-origin: "http://your-frontend-domain.com"
-    #   allow-headers: "content-type, authorization, x-requested-with"
+    #   allow-headers: "content-type, authorization, x-requested-with, x-refresh-token"
     #   allow-methods: "GET, POST, PUT, DELETE, OPTIONS"
-    #   expose-headers: "Content-Length, Access-Control-Allow-Origin, Access-Control-Allow-Headers, Content-Type"
+    #   expose-headers: "Content-Length, Access-Control-Allow-Origin, Access-Control-Allow-Headers, Content-Type, Authorization, X-Refresh-Token"
     #   allow-credentials: true
-  allow-all: true  # 开发环境设为 true，生产环境设为 false
+  allow-all: false  # 生产环境必须设为 false；开发环境如需跨域调试可临时改为 true

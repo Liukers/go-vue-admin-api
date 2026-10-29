@@ -4,8 +4,6 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"time"
-
-	"gorm.io/gorm"
 )
 
 // TimeFormat 自定义时间格式
@@ -88,20 +86,4 @@ func (t LocalTime) String() string {
 // ToTime 转换为标准time.Time
 func (t LocalTime) ToTime() time.Time {
 	return time.Time(t)
-}
-
-// Model 基础模型结构体（含软删除）
-type Model struct {
-	ID        uint      `gorm:"primarykey;comment:主键ID" json:"id"`
-	CreatedAt LocalTime `gorm:"type:datetime;not null;comment:创建时间" json:"createdAt"`
-	UpdatedAt LocalTime `gorm:"type:datetime;not null;comment:更新时间" json:"updatedAt"`
-	// 软删除字段，swagger中忽略
-	DeletedAt gorm.DeletedAt `gorm:"index;comment:删除时间（软删除）" json:"-" swaggerignore:"true"`
-}
-
-// BaseModel 基础模型（不含软删除）
-type BaseModel struct {
-	ID        uint      `gorm:"primarykey;comment:主键ID" json:"id"`
-	CreatedAt LocalTime `gorm:"type:datetime;not null;comment:创建时间" json:"createdAt"`
-	UpdatedAt LocalTime `gorm:"type:datetime;not null;comment:更新时间" json:"updatedAt"`
 }

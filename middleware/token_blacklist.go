@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"go-vue-admin/global"
+	"go-vue-admin/models"
 	"go-vue-admin/models/res"
 	"go-vue-admin/util"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 // blacklistTableReady 标记黑名单表是否已在启动时初始化成功
@@ -21,9 +23,12 @@ const createBlacklistTableSQL = `
 CREATE TABLE IF NOT EXISTS token_blacklist (
 	id BIGINT PRIMARY KEY AUTO_INCREMENT,
 	token VARCHAR(512) NOT NULL UNIQUE COMMENT 'Token字符串',
+	token_type VARCHAR(32) NOT NULL DEFAULT 'access' COMMENT 'Token类型: access/refresh',
+	user_id BIGINT DEFAULT 0 COMMENT '所属用户ID，用于按用户批量踢出',
 	expires_at DATETIME NOT NULL COMMENT 'Token过期时间',
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '加入黑名单时间',
-	INDEX idx_expires (expires_at)
+	INDEX idx_expires (expires_at),
+	INDEX idx_user_id (user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Token黑名单表';
 `
 
@@ -38,6 +43,20 @@ func InitTokenBlacklistTable() error {
 	}
 	if err := global.DB.Exec(createBlacklistTableSQL).Error; err != nil {
 		return err
+	}
+	// 兼容旧表结构：尝试添加 token_type / user_id 列及索引，列已存在时忽略 MySQL 1060 错误
+	upgradeColumns := []string{
+		"ALTER TABLE token_blacklist ADD COLUMN token_type VARCHAR(32) NOT NULL DEFAULT 'access' COMMENT 'Token类型: access/refresh'",
+		"ALTER TABLE token_blacklist ADD COLUMN user_id BIGINT DEFAULT 0 COMMENT '所属用户ID，用于按用户批量踢出'",
+		"ALTER TABLE token_blacklist ADD INDEX idx_user_id (user_id)",
+	}
+	for _, sql := range upgradeColumns {
+		if err := global.DB.Exec(sql).Error; err != nil {
+			// 1060 = duplicate column, 1061 = duplicate key name; 视为已升级，忽略
+			if !strings.Contains(err.Error(), "1060") && !strings.Contains(err.Error(), "1061") && !strings.Contains(err.Error(), "Duplicate") {
+				return err
+			}
+		}
 	}
 	blacklistTableReady.Store(true)
 	return nil
@@ -67,13 +86,21 @@ func StartTokenBlacklistCleanup(ctx context.Context, interval time.Duration) {
 
 // AddToBlacklist 将token加入黑名单
 func (tb *TokenBlacklist) AddToBlacklist(token string, expiresAt time.Time) error {
+	return tb.AddToBlacklistWithType(token, "access", 0, expiresAt)
+}
+
+// AddToBlacklistWithType 将指定类型的token加入黑名单
+func (tb *TokenBlacklist) AddToBlacklistWithType(token string, tokenType string, userID uint, expiresAt time.Time) error {
 	if !blacklistTableReady.Load() {
 		return errors.New("token黑名单表未初始化")
 	}
+	if tokenType == "" {
+		tokenType = "access"
+	}
 
 	result := global.DB.Exec(
-		"INSERT IGNORE INTO token_blacklist (token, expires_at) VALUES (?, ?)",
-		token, expiresAt,
+		"INSERT IGNORE INTO token_blacklist (token, token_type, user_id, expires_at) VALUES (?, ?, ?, ?)",
+		token, tokenType, userID, expiresAt,
 	)
 	if result.Error != nil {
 		global.Log.Errorf("添加token到黑名单失败: %v", result.Error)
@@ -82,27 +109,58 @@ func (tb *TokenBlacklist) AddToBlacklist(token string, expiresAt time.Time) erro
 	return nil
 }
 
+// AddUserToBlacklist 将指定用户踢下线
+// 实现方式是递增该用户的 password_version：JWTAuth 中间件会对比 token 中的
+// password_version 与数据库当前值，不匹配即拒绝，因此该用户已签发的所有
+// accessToken/refreshToken 立即全部失效（真正的踢人下线）。
+// 黑名单是按 token 精确匹配的，无法在未收集到全部 token 的情况下按用户踢出，
+// 旧的 UPDATE 黑名单实现因此从未生效。递增密码版本后顺带清理该用户的黑名单残留记录。
+func (tb *TokenBlacklist) AddUserToBlacklist(userID uint) error {
+	if !blacklistTableReady.Load() {
+		return errors.New("token黑名单表未初始化")
+	}
+
+	result := global.DB.Model(&models.SystemUser{}).
+		Where("id = ?", userID).
+		Update("password_version", gorm.Expr("password_version + 1"))
+	if result.Error != nil {
+		global.Log.Errorf("踢用户下线失败（递增password_version）: %v", result.Error)
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		global.Log.Warnf("踢用户下线: 未找到用户 %d，可能已被删除", userID)
+	} else {
+		global.Log.Infof("用户 %d 已被踢下线（password_version 已递增，其所有token立即失效）", userID)
+	}
+
+	// 清理该用户的黑名单残留记录（其中的 token 已因密码版本失效，无保留必要）
+	if err := global.DB.Exec("DELETE FROM token_blacklist WHERE user_id = ?", userID).Error; err != nil {
+		global.Log.Warnf("清理用户 %d 的黑名单记录失败: %v", userID, err)
+	}
+	return nil
+}
+
 // IsBlacklisted 检查token是否在黑名单中
-// 仅按token匹配（不带过期时间条件）：过期token在刷新宽限期内仍可用于
-// refresh-token 换发，黑名单必须对其同样生效；宽限期外的旧记录由 CleanupExpired 清理
+// 仅按token匹配（不带过期时间条件）：登出时会拉黑已过期token，若按expires_at
+// 过滤则这些记录查不到，黑名单会漏判；过期旧记录由 CleanupExpired 统一清理
 func (tb *TokenBlacklist) IsBlacklisted(token string) bool {
 	if !blacklistTableReady.Load() {
 		global.Log.Warn("token黑名单表未初始化，跳过黑名单检查")
 		return false
 	}
-	
+
 	var count int64
 	result := global.DB.Raw(
 		"SELECT COUNT(*) FROM token_blacklist WHERE token = ?",
 		token,
 	).Scan(&count)
-	
+
 	// 如果查询出错，允许访问
 	if result.Error != nil {
 		global.Log.Debugf("检查token黑名单时出错: %v", result.Error)
 		return false
 	}
-	
+
 	return count > 0
 }
 
@@ -142,36 +200,33 @@ func TokenBlacklistMiddleware() gin.HandlerFunc {
 }
 
 // LogoutHandler 登出处理
+// 同时拉黑 accessToken 与可选的 refreshToken，前端需在 X-Refresh-Token header 中携带 refreshToken
 func LogoutHandler(c *gin.Context) {
 	authHeader := c.GetHeader("Authorization")
-	if authHeader == "" {
-		res.Success(c, nil)
-		return
-	}
+	refreshToken := c.GetHeader("X-Refresh-Token")
 
-	parts := strings.SplitN(authHeader, " ", 2)
-	if len(parts) != 2 || parts[0] != "Bearer" {
-		res.Success(c, nil)
-		return
-	}
-
-	token := parts[1]
-
-	// 忽略过期校验解析：过期token登出同样要进黑名单，
-	// 否则其在刷新宽限期内仍可用于 refresh-token 换发新token
 	j := util.NewJWT()
-	claims, err := j.ParseTokenIgnoreExpiry(token)
-	if err != nil {
-		// Token无效，直接返回成功
-		res.Success(c, nil)
-		return
+	tb := &TokenBlacklist{}
+
+	if authHeader != "" {
+		parts := strings.SplitN(authHeader, " ", 2)
+		if len(parts) == 2 && parts[0] == "Bearer" {
+			accessToken := parts[1]
+			// 忽略过期校验解析：过期token登出同样要进黑名单，
+			// 否则其在刷新宽限期内仍可用于 refresh-token 换发新token
+			if claims, err := j.ParseTokenIgnoreExpiry(accessToken); err == nil && claims.ExpiresAt != nil {
+				if err := tb.AddToBlacklistWithType(accessToken, util.TokenTypeAccess, claims.UserID, claims.ExpiresAt.Time); err != nil {
+					global.Log.Errorf("添加accessToken到黑名单失败: %v", err)
+				}
+			}
+		}
 	}
 
-	tb := &TokenBlacklist{}
-	if claims.ExpiresAt != nil {
-		if err := tb.AddToBlacklist(token, claims.ExpiresAt.Time); err != nil {
-			global.Log.Errorf("添加token到黑名单失败: %v", err)
-			// 继续返回成功，因为登出操作本身已完成
+	if refreshToken != "" {
+		if claims, err := j.ParseTokenIgnoreExpiry(refreshToken); err == nil && claims.ExpiresAt != nil {
+			if err := tb.AddToBlacklistWithType(refreshToken, util.TokenTypeRefresh, claims.UserID, claims.ExpiresAt.Time); err != nil {
+				global.Log.Errorf("添加refreshToken到黑名单失败: %v", err)
+			}
 		}
 	}
 

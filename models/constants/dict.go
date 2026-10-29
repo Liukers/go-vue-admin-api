@@ -6,11 +6,6 @@ const (
 	UserStatusDisabled = 2 // 禁用
 )
 
-var UserStatusMap = map[int]string{
-	UserStatusEnabled:  "启用",
-	UserStatusDisabled: "禁用",
-}
-
 // ==================== 角色状态 ====================
 const (
 	RoleStatusEnabled  = 1 // 启用
@@ -23,12 +18,6 @@ const (
 	MenuTypeMenu      = 2 // 菜单
 	MenuTypeButton    = 3 // 按钮
 )
-
-var MenuTypeMap = map[int]string{
-	MenuTypeDirectory: "目录",
-	MenuTypeMenu:      "菜单",
-	MenuTypeButton:    "按钮",
-}
 
 // ==================== 菜单状态 ====================
 const (
@@ -54,29 +43,7 @@ const (
 	LoginLogStatusFailed  = 2 // 失败
 )
 
-// ==================== HTTP方法 ====================
-const (
-	HTTPMethodGet     = "GET"
-	HTTPMethodPost    = "POST"
-	HTTPMethodPut     = "PUT"
-	HTTPMethodDelete  = "DELETE"
-	HTTPMethodPatch   = "PATCH"
-	HTTPMethodOptions = "OPTIONS"
-)
-
 // ==================== 系统角色代码 ====================
 const (
 	RoleCodeAdmin = "admin" // 超级管理员
-	RoleCodeUser  = "user"  // 普通用户
-)
-
-// ==================== JWT相关 ====================
-const (
-	JWTTokenTypeBearer = "Bearer"
-)
-
-// ==================== 响应码 ====================
-const (
-	ResponseCodeSuccess = 200
-	ResponseCodeError   = 500
 )

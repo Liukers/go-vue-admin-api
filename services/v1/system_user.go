@@ -4,6 +4,7 @@ import (
 	"errors"
 	"go-vue-admin/global"
 	"go-vue-admin/models"
+	"go-vue-admin/models/constants"
 	"go-vue-admin/models/res"
 	"go-vue-admin/util"
 	"sort"
@@ -58,7 +59,7 @@ func (s *SystemUserService) CreateUser(req *models.SystemUserReq) (uint, error) 
 			return 0, res.NewAppErrorByCode(res.ErrorCodeNotFound)
 		}
 		// 禁止通过接口创建超级管理员（admin 角色只能由系统初始化分配）
-		if role.RoleCode == "admin" {
+		if role.RoleCode == constants.RoleCodeAdmin {
 			return 0, res.NewAppError(res.ErrorCodeBusinessError, "不能创建超级管理员用户")
 		}
 	}
@@ -106,7 +107,7 @@ func (s *SystemUserService) UpdateUser(req *models.SystemUserUpdateReq) error {
 		if err := global.DB.First(&newRole, req.RoleID).Error; err != nil {
 			return res.NewAppErrorByCode(res.ErrorCodeNotFound)
 		}
-		if newRole.RoleCode == "admin" && user.RoleID != req.RoleID {
+		if newRole.RoleCode == constants.RoleCodeAdmin && user.RoleID != req.RoleID {
 			return res.NewAppError(res.ErrorCodeBusinessError, "不能将普通用户提升为超级管理员")
 		}
 		updates["role_id"] = req.RoleID
@@ -212,13 +213,22 @@ func (s *SystemUserService) Login(req *models.SystemUserLoginReq, clientIP, user
 	}
 
 	j := util.NewJWT()
-	claims := j.CreateClaims(util.CustomClaims{
+	baseClaims := util.CustomClaims{
 		UserID:          user.ID,
 		Username:        user.Username,
 		RoleID:          user.RoleID,
 		PasswordVersion: user.PasswordVersion,
-	})
-	token, err := j.CreateToken(claims)
+	}
+
+	// 签发短期 accessToken 与长期 refreshToken
+	accessClaims := j.CreateAccessClaims(baseClaims)
+	accessToken, err := j.CreateToken(accessClaims)
+	if err != nil {
+		return nil, res.NewAppErrorWithErr(res.ErrorCodeInternalServer, res.GetErrorMsg(res.ErrorCodeInternalServer), err)
+	}
+
+	refreshClaims := j.CreateRefreshClaims(baseClaims)
+	refreshToken, err := j.CreateToken(refreshClaims)
 	if err != nil {
 		return nil, res.NewAppErrorWithErr(res.ErrorCodeInternalServer, res.GetErrorMsg(res.ErrorCodeInternalServer), err)
 	}
@@ -234,22 +244,23 @@ func (s *SystemUserService) Login(req *models.SystemUserLoginReq, clientIP, user
 	s.recordLoginLog(user.Username, clientIP, userAgent, 1, "登录成功")
 
 	user.Password = ""
-	// 设置前端需要的 roles 字段
+	// 设置前端需要的 roles 字段与按钮权限标识
 	user.Roles = []string{user.Role.RoleCode}
-	// 设置前端需要的按钮权限标识
 	user.Perms = s.getUserPerms(&user)
 
 	return &models.SystemUserLoginRes{
-		Token:     token,
-		ExpiresAt: claims.ExpiresAt.Unix(),
-		UserInfo:  user,
+		Token:            accessToken,
+		ExpiresAt:        accessClaims.ExpiresAt.Unix(),
+		RefreshToken:     refreshToken,
+		RefreshExpiresAt: refreshClaims.ExpiresAt.Unix(),
+		UserInfo:         user,
 	}, nil
 }
 
 // getUserPerms 获取用户的按钮/接口权限标识列表
 // admin 返回通配 ["*:*:*"]；其余角色取其启用菜单/按钮上的 perm 标识（Distinct 去重）
 func (s *SystemUserService) getUserPerms(user *models.SystemUser) []string {
-	if user.Role.RoleCode == "admin" {
+	if user.Role.RoleCode == constants.RoleCodeAdmin {
 		return []string{"*:*:*"}
 	}
 	perms := []string{}
@@ -263,28 +274,28 @@ func (s *SystemUserService) getUserPerms(user *models.SystemUser) []string {
 	return perms
 }
 
-// handleLoginFailure 处理登录失败，增加失败计数并可能锁定账户
+// handleLoginFailure 处理登录失败，原子化增加失败计数并可能锁定账户
 func (s *SystemUserService) handleLoginFailure(userID uint, username string) {
-	// 使用数据库原子操作增加失败计数，防止并发覆盖
-	if err := global.DB.Model(&models.SystemUser{}).Where("id = ?", userID).UpdateColumn("login_fail_count", gorm.Expr("login_fail_count + ?", 1)).Error; err != nil {
-		global.Log.Errorf("更新登录失败计数失败: %v", err)
+	// 使用单次 UPDATE 同时完成：失败计数+1、达到阈值时设置锁定时间。
+	// 数据库行锁保证并发下不会重复判定阈值，避免竞态条件。
+	lockedUntil := models.LocalTime(time.Now().Add(30 * time.Minute))
+	result := global.DB.Model(&models.SystemUser{}).Where("id = ?", userID).Updates(map[string]interface{}{
+		"login_fail_count": gorm.Expr("login_fail_count + ?", 1),
+		"locked_until":     gorm.Expr("CASE WHEN login_fail_count + 1 >= ? THEN ? ELSE locked_until END", 5, lockedUntil),
+	})
+	if result.Error != nil {
+		global.Log.Errorf("更新登录失败计数/锁定状态失败: %v", result.Error)
 		return
 	}
 
+	// 读取最新状态用于日志和告警（无业务副作用，仅用于审计）
 	var updatedUser models.SystemUser
-	if err := global.DB.Select("login_fail_count").First(&updatedUser, userID).Error; err != nil {
-		global.Log.Errorf("查询最新登录失败计数失败: %v", err)
+	if err := global.DB.Select("login_fail_count", "locked_until").First(&updatedUser, userID).Error; err != nil {
+		global.Log.Errorf("查询登录失败状态失败: %v", err)
 		return
 	}
-
-	// 如果连续失败达到5次，锁定账户30分钟
-	if updatedUser.LoginFailCount >= 5 {
-		lockedUntil := models.LocalTime(time.Now().Add(30 * time.Minute))
-		if err := global.DB.Model(&models.SystemUser{}).Where("id = ?", userID).Update("locked_until", lockedUntil).Error; err != nil {
-			global.Log.Errorf("锁定账户失败: %v", err)
-			return
-		}
-		global.Log.Warnf("用户[%s]连续登录失败%d次，账户已锁定30分钟", username, updatedUser.LoginFailCount)
+	if updatedUser.LockedUntil != nil && time.Time(*updatedUser.LockedUntil).After(time.Now()) {
+		global.Log.Warnf("用户[%s]连续登录失败%d次，账户已锁定至%s", username, updatedUser.LoginFailCount, updatedUser.LockedUntil)
 	}
 }
 
@@ -308,7 +319,7 @@ func (s *SystemUserService) recordLoginLog(username, ip, userAgent string, statu
 		Message:   message,
 		CreatedAt: models.LocalTime(time.Now()),
 	}
-	// 使用日志通道异步记录，防止goroutine泄露
+	// 异步入库，不阻塞登录响应
 	select {
 	case loginLogChan <- log:
 	default:
@@ -382,7 +393,7 @@ func (s *SystemUserService) getMenusWithParents(menuIDs []uint) []models.SystemM
 	setting, _ := settingService.GetSetting()
 	showOperationLog := setting.EnableOperationLog == 1
 	showLoginLog := setting.EnableLoginLog == 1
-	
+
 	// 查询应该隐藏的菜单ID（操作日志和登录日志菜单）
 	var hiddenMenuIDs []uint
 	if !showOperationLog || !showLoginLog {
@@ -410,7 +421,7 @@ func (s *SystemUserService) getMenusWithParents(menuIDs []uint) []models.SystemM
 			}
 		}
 	}
-	
+
 	filteredMenuIDs := make([]uint, 0, len(menuIDs))
 	for _, id := range menuIDs {
 		shouldHide := false
@@ -518,7 +529,7 @@ func (s *SystemUserService) buildMenuTreeForRoutes(menus []models.SystemMenu, pa
 
 // menuToRoute 将菜单转换为前端路由格式
 func (s *SystemUserService) menuToRoute(menu map[string]interface{}, roleCode string) map[string]interface{} {
-	// 处理menuType的类型（可能是int或float64，因为从JSON转换）
+	// 处理menuType的类型
 	var menuType int
 	switch v := menu["menuType"].(type) {
 	case int:
@@ -643,10 +654,3 @@ func (s *SystemUserService) UpdateCurrentUserPassword(userID uint, oldPassword, 
 		"password_version": gorm.Expr("password_version + ?", 1),
 	}).Error
 }
-
-// ==================== 内部辅助方法 ====================
-
-// 为了兼容现有错误处理
-var ErrUserNotExist = errors.New("用户不存在")
-var ErrInvalidPassword = errors.New("密码错误")
-var ErrUserDisabled = errors.New("用户已被禁用")

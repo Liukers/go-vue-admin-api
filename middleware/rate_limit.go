@@ -2,10 +2,10 @@ package middleware
 
 import (
 	"fmt"
-	"net"
-	"strings"
 	"go-vue-admin/conf"
 	"go-vue-admin/models/res"
+	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,11 +20,11 @@ type RateLimiter struct {
 
 // visitor 访问者信息
 type visitor struct {
-	limit       int           // 限制次数
-	remaining   int           // 剩余次数
-	resetTime   time.Time     // 重置时间
-	window      time.Duration // 时间窗口
-	lastSeen    time.Time     // 最后访问时间（用于清理）
+	limit     int           // 限制次数
+	remaining int           // 剩余次数
+	resetTime time.Time     // 重置时间
+	window    time.Duration // 时间窗口
+	lastSeen  time.Time     // 最后访问时间（用于清理）
 }
 
 // NewRateLimiter 创建限流器
@@ -105,7 +105,7 @@ func getRealIP(c *gin.Context) string {
 	if host, _, err := net.SplitHostPort(ip); err == nil {
 		ip = host
 	}
-	
+
 	// 只有显式配置信任代理时才读取 X-Forwarded-For / X-Real-Ip
 	// 生产环境使用反向代理时，应在 setting.yaml 中设置 system.trust-proxy: true
 	if conf.GetConfig().System.TrustProxy {
@@ -125,7 +125,7 @@ func getRealIP(c *gin.Context) string {
 			return xri
 		}
 	}
-	
+
 	return ip
 }
 
@@ -172,7 +172,7 @@ func APIRateLimit() gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		
+
 		uid, ok := userId.(uint)
 		if !ok {
 			c.Next()
@@ -189,10 +189,4 @@ func APIRateLimit() gin.HandlerFunc {
 
 		c.Next()
 	}
-}
-
-// GetLoginRemainingAttempts 获取登录剩余尝试次数
-func GetLoginRemainingAttempts(ip string) int {
-	key := fmt.Sprintf("login:%s", ip)
-	return loginLimiter.GetRemaining(key)
 }

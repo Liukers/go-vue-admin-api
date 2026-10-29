@@ -51,7 +51,7 @@ func (SystemMenu) TableName() string {
 }
 
 // CreateRoleReq 创建角色请求
- type CreateRoleReq struct {
+type CreateRoleReq struct {
 	RoleName    string `json:"roleName" binding:"required"`
 	RoleCode    string `json:"roleCode" binding:"required"`
 	Description string `json:"description"`
@@ -60,7 +60,7 @@ func (SystemMenu) TableName() string {
 }
 
 // UpdateRoleReq 更新角色请求
- type UpdateRoleReq struct {
+type UpdateRoleReq struct {
 	ID          uint   `json:"id" binding:"required"`
 	RoleName    string `json:"roleName" binding:"required"`
 	Description string `json:"description"`
@@ -69,7 +69,7 @@ func (SystemMenu) TableName() string {
 }
 
 // CreateMenuReq 创建菜单请求
- type CreateMenuReq struct {
+type CreateMenuReq struct {
 	ParentID  uint   `json:"parentId"`
 	MenuName  string `json:"menuName" binding:"required"`
 	MenuType  int    `json:"menuType" binding:"required,oneof=1 2 3"`
@@ -85,7 +85,7 @@ func (SystemMenu) TableName() string {
 }
 
 // UpdateMenuReq 更新菜单请求
- type UpdateMenuReq struct {
+type UpdateMenuReq struct {
 	ID        uint   `json:"id" binding:"required"`
 	ParentID  uint   `json:"parentId"`
 	MenuName  string `json:"menuName" binding:"required"`

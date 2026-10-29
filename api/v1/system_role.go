@@ -3,6 +3,7 @@ package v1
 import (
 	"errors"
 	"go-vue-admin/models"
+	"go-vue-admin/models/constants"
 	"go-vue-admin/models/res"
 	"go-vue-admin/services/v1"
 	"go-vue-admin/util"
@@ -15,17 +16,13 @@ type SystemRoleApi struct{}
 // SetRoleMenusReq 设置角色菜单权限请求（复用 service 层的定义）
 type SetRoleMenusReq = v1.SetRoleMenusReq
 
-// CreateRoleReq 复用 models 包中的定义
-type CreateRoleReq = models.CreateRoleReq
-
-// UpdateRoleReq 复用 models 包中的定义
-type UpdateRoleReq = models.UpdateRoleReq
-
-// CreateMenuReq 复用 models 包中的定义
-type CreateMenuReq = models.CreateMenuReq
-
-// UpdateMenuReq 复用 models 包中的定义
-type UpdateMenuReq = models.UpdateMenuReq
+// 以下请求结构体复用 models 包中的定义
+type (
+	CreateRoleReq = models.CreateRoleReq
+	UpdateRoleReq = models.UpdateRoleReq
+	CreateMenuReq = models.CreateMenuReq
+	UpdateMenuReq = models.UpdateMenuReq
+)
 
 // ==================== 角色管理 ====================
 
@@ -44,7 +41,7 @@ type UpdateMenuReq = models.UpdateMenuReq
 func (a *SystemRoleApi) GetRoleList(c *gin.Context) {
 	page := util.StringToInt(c.DefaultQuery("page", "1"))
 	pageSize := util.StringToInt(c.DefaultQuery("pageSize", "10"))
-	
+
 	// 限制分页大小，防止性能问题
 	const maxPageSize = 100
 	if pageSize > maxPageSize {
@@ -56,7 +53,7 @@ func (a *SystemRoleApi) GetRoleList(c *gin.Context) {
 	if page < 1 {
 		page = 1
 	}
-	
+
 	keyword := c.Query("keyword")
 
 	roles, total, err := systemRoleService.GetRoleList(page, pageSize, keyword)
@@ -189,7 +186,7 @@ func (a *SystemRoleApi) UpdateRole(c *gin.Context) {
 	}
 
 	// 系统保留角色（admin）：禁止禁用、禁止改名，防止管理员把自己锁在系统外
-	if existingRole.RoleCode == "admin" {
+	if existingRole.RoleCode == constants.RoleCodeAdmin {
 		if req.Status == 2 {
 			res.FailWithMessage(c, res.ErrorCodeBusinessError, "系统保留角色不能禁用")
 			return
@@ -241,7 +238,7 @@ func (a *SystemRoleApi) DeleteRole(c *gin.Context) {
 		return
 	}
 
-	if role.RoleCode == "admin" {
+	if role.RoleCode == constants.RoleCodeAdmin {
 		res.FailWithMessage(c, res.ErrorCodeBusinessError, "系统保留角色无法删除")
 		return
 	}

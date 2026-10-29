@@ -52,7 +52,7 @@ const docTemplate = `{
         },
         "/api/v1/system/login": {
             "post": {
-                "description": "用户登录接口，需要验证码，返回JWT token",
+                "description": "用户登录接口，需要验证码，返回双Token（短期accessToken + 长期refreshToken）",
                 "consumes": [
                     "application/json"
                 ],
@@ -209,7 +209,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "清空所有登录日志（危险操作）",
+                "description": "按保留天数清理登录日志（默认保留30天，days=0时清空所有）",
                 "produces": [
                     "application/json"
                 ],
@@ -217,6 +217,14 @@ const docTemplate = `{
                     "系统管理-日志"
                 ],
                 "summary": "清空登录日志",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "保留最近多少天的日志，默认30",
+                        "name": "days",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "清空成功",
@@ -268,7 +276,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "用户登出，token将被加入黑名单",
+                "description": "用户登出，accessToken 与 refreshToken 均被加入黑名单（refreshToken 经 X-Refresh-Token 头携带）",
                 "consumes": [
                     "application/json"
                 ],
@@ -633,7 +641,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "清空所有操作日志（危险操作）",
+                "description": "按保留天数清理操作日志（默认保留30天，days=0时清空所有）",
                 "produces": [
                     "application/json"
                 ],
@@ -641,6 +649,14 @@ const docTemplate = `{
                     "系统管理-日志"
                 ],
                 "summary": "清空操作日志",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "保留最近多少天的日志，默认30",
+                        "name": "days",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "清空成功",
@@ -687,7 +703,7 @@ const docTemplate = `{
         },
         "/api/v1/system/refresh-token": {
             "post": {
-                "description": "使用当前token刷新，返回新的token和过期时间。刷新前会校验token有效性、黑名单、用户状态及密码版本。",
+                "description": "使用 refreshToken 换取新的 accessToken/refreshToken。refreshToken 必须有效且未被注销。",
                 "consumes": [
                     "application/json"
                 ],
@@ -701,7 +717,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Bearer token",
+                        "description": "Bearer refreshToken",
                         "name": "Authorization",
                         "in": "header",
                         "required": true
@@ -1998,6 +2014,12 @@ const docTemplate = `{
                 "expiresAt": {
                     "type": "integer"
                 },
+                "refreshExpiresAt": {
+                    "type": "integer"
+                },
+                "refreshToken": {
+                    "type": "string"
+                },
                 "token": {
                     "type": "string"
                 },
@@ -2042,6 +2064,7 @@ const docTemplate = `{
             "type": "object",
             "required": [
                 "password",
+                "roleId",
                 "username"
             ],
             "properties": {

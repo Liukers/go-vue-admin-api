@@ -7,6 +7,7 @@ import (
 
 	"go-vue-admin/global"
 	"go-vue-admin/models"
+	"go-vue-admin/models/constants"
 	"go-vue-admin/models/res"
 	"go-vue-admin/util"
 )
@@ -52,7 +53,7 @@ func (s *SystemRoleService) GetRoleList(page, pageSize int, keyword string) ([]m
 func (s *SystemRoleService) GetRoleOptions() ([]models.SystemRole, error) {
 	var roles []models.SystemRole
 	err := global.DB.Model(&models.SystemRole{}).
-		Where("role_code != ?", "admin").
+		Where("role_code != ?", constants.RoleCodeAdmin).
 		Where("status = ?", 1).
 		Order("sort asc").
 		Find(&roles).Error
@@ -79,12 +80,17 @@ func (s *SystemRoleService) CreateRole(role *models.SystemRole) (uint, error) {
 
 // UpdateRole 更新角色
 func (s *SystemRoleService) UpdateRole(role *models.SystemRole) error {
-	return global.DB.Model(&models.SystemRole{}).Where("id = ?", role.ID).Updates(map[string]interface{}{
+	if err := global.DB.Model(&models.SystemRole{}).Where("id = ?", role.ID).Updates(map[string]interface{}{
 		"role_name":   role.RoleName,
 		"description": role.Description,
 		"status":      role.Status,
 		"sort":        role.Sort,
-	}).Error
+	}).Error; err != nil {
+		return err
+	}
+	// 角色名变更后清理缓存，避免操作日志展示旧名称
+	util.RemoveRoleNameCache(role.ID)
+	return nil
 }
 
 // DeleteRole 删除角色
@@ -126,6 +132,8 @@ func (s *SystemRoleService) DeleteRole(id uint) error {
 		}
 	}
 
+	// 角色删除后清理缓存，避免操作日志展示已不存在的角色名
+	util.RemoveRoleNameCache(id)
 	return nil
 }
 
@@ -144,7 +152,7 @@ func (s *SystemRoleService) SetRoleMenus(req *SetRoleMenusReq) error {
 	if err := global.DB.First(&role, req.RoleID).Error; err != nil {
 		return res.NewAppErrorByCode(res.ErrorCodeNotFound)
 	}
-	if role.RoleCode == "admin" {
+	if role.RoleCode == constants.RoleCodeAdmin {
 		return res.NewAppError(res.ErrorCodeBusinessError, "系统保留角色不允许修改权限")
 	}
 
@@ -289,7 +297,7 @@ func (s *SystemRoleService) buildMenuTree(menus []models.SystemMenu, parentId ui
 	var tree []map[string]interface{}
 	for _, menu := range menus {
 		if menu.ParentID == parentId {
-			// 手动构建 map，确保所有字段都正确（包括嵌套 Model 中的 ID）
+			// 手动构建 map，确保所有字段都正确
 			item := map[string]interface{}{
 				"id":        menu.ID,
 				"parentId":  menu.ParentID,
@@ -333,7 +341,7 @@ func (s *SystemRoleService) CreateMenu(menu *models.SystemMenu) (uint, error) {
 
 	// 自动给超级管理员角色分配新菜单权限
 	var adminRole models.SystemRole
-	if err := tx.Where("role_code = ?", "admin").First(&adminRole).Error; err == nil {
+	if err := tx.Where("role_code = ?", constants.RoleCodeAdmin).First(&adminRole).Error; err == nil {
 		roleMenu := models.SystemRoleMenu{
 			RoleID: adminRole.ID,
 			MenuID: menu.ID,

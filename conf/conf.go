@@ -3,6 +3,7 @@ package conf
 import (
 	"fmt"
 	"sync/atomic"
+	"time"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/spf13/viper"
@@ -47,12 +48,34 @@ func (m *Mysql) Dsn() string {
 }
 
 type JWT struct {
-	SigningKey  string `mapstructure:"signing-key" json:"signing-key" yaml:"signing-key"`
-	ExpiresTime int64  `mapstructure:"expires-time" json:"expires-time" yaml:"expires-time"`
-	BufferTime  int64  `mapstructure:"buffer-time" json:"buffer-time" yaml:"buffer-time"`
-	Issuer      string `mapstructure:"issuer" json:"issuer" yaml:"issuer"`
+	SigningKey              string  `mapstructure:"signing-key" json:"signing-key" yaml:"signing-key"`
+	ExpiresTime             float64 `mapstructure:"expires-time" json:"expires-time" yaml:"expires-time"`
+	AccessTokenExpiresTime  float64 `mapstructure:"access-token-expires-time" json:"access-token-expires-time" yaml:"access-token-expires-time"`
+	RefreshTokenExpiresTime float64 `mapstructure:"refresh-token-expires-time" json:"refresh-token-expires-time" yaml:"refresh-token-expires-time"`
+	BufferTime              float64 `mapstructure:"buffer-time" json:"buffer-time" yaml:"buffer-time"`
+	Issuer                  string  `mapstructure:"issuer" json:"issuer" yaml:"issuer"`
 }
 
+// AccessTokenTTL 获取 accessToken 有效时长（小时，支持小数如 0.02=72秒），未配置则默认 2 小时
+func (j *JWT) AccessTokenTTL() time.Duration {
+	if j.AccessTokenExpiresTime > 0 {
+		return time.Duration(j.AccessTokenExpiresTime * float64(time.Hour))
+	}
+	if j.ExpiresTime > 0 {
+		return time.Duration(j.ExpiresTime * float64(time.Hour))
+	}
+	return 2 * time.Hour
+}
+
+// RefreshTokenTTL 获取 refreshToken 有效时长（小时，支持小数），未配置则默认 7 天
+func (j *JWT) RefreshTokenTTL() time.Duration {
+	if j.RefreshTokenExpiresTime > 0 {
+		return time.Duration(j.RefreshTokenExpiresTime * float64(time.Hour))
+	}
+	return 7 * 24 * time.Hour
+}
+
+// Zap 历史命名，实际日志实现为 logrus（见 core/logrus.go）
 type Zap struct {
 	Level         string `mapstructure:"level" json:"level" yaml:"level"`
 	Format        string `mapstructure:"format" json:"format" yaml:"format"`
@@ -77,9 +100,9 @@ type CORSWhitelist struct {
 }
 
 type Cors struct {
-	Mode       string          `mapstructure:"mode" json:"mode" yaml:"mode"`
-	Whitelist  []CORSWhitelist `mapstructure:"whitelist" json:"whitelist" yaml:"whitelist"`
-	AllowAll   bool            `mapstructure:"allow-all" json:"allow-all" yaml:"allow-all"`
+	Mode      string          `mapstructure:"mode" json:"mode" yaml:"mode"`
+	Whitelist []CORSWhitelist `mapstructure:"whitelist" json:"whitelist" yaml:"whitelist"`
+	AllowAll  bool            `mapstructure:"allow-all" json:"allow-all" yaml:"allow-all"`
 }
 
 var (

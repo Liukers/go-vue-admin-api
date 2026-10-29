@@ -3,11 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"net/http"
-	"os"
-	"os/signal"
-	"syscall"
-	"time"
 	"go-vue-admin/core"
 	"go-vue-admin/docs"
 	"go-vue-admin/flag"
@@ -15,6 +10,12 @@ import (
 	"go-vue-admin/middleware"
 	"go-vue-admin/router/v1"
 	servicesv1 "go-vue-admin/services/v1"
+	"go-vue-admin/util"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -99,6 +100,9 @@ func main() {
 	cleanupCtx, stopCleanup := context.WithCancel(context.Background())
 	defer stopCleanup()
 	go middleware.StartTokenBlacklistCleanup(cleanupCtx, 24*time.Hour)
+
+	// 启动角色名缓存失效器，防止角色改名后操作日志长期展示旧名称
+	util.StartRoleNameCacheInvalidator()
 
 	addr := fmt.Sprintf(":%d", global.Config.System.Addr)
 	srv := &http.Server{

@@ -4,15 +4,17 @@ import (
 	"fmt"
 	"go-vue-admin/global"
 	"go-vue-admin/models"
+	"go-vue-admin/models/constants"
 
 	"gorm.io/gorm"
 )
 
 // EnsureDefaultMenus 确保默认菜单数据完整（幂等）
-// - 新装数据库：全量创建目录/菜单/按钮
-// - 老库升级：按 Key（目录/菜单用 path、按钮用 perm）补齐缺失项，
-//   并仅在 api_path 为空时回填菜单的 api_path/method（不覆盖用户自定义）
-// - 保证 admin 角色拥有全部默认菜单（只插缺失的关联行）
+//   - 新装数据库：全量创建目录/菜单/按钮
+//   - 老库升级：按 Key（目录/菜单用 path、按钮用 perm）补齐缺失项，
+//     并仅在 api_path 为空时回填菜单的 api_path/method（不覆盖用户自定义）
+//   - 保证 admin 角色拥有全部默认菜单（只插缺失的关联行）
+//
 // 返回新创建的菜单数量
 func EnsureDefaultMenus(db *gorm.DB) (int, error) {
 	idByKey := make(map[string]uint)
@@ -66,7 +68,7 @@ func EnsureDefaultMenus(db *gorm.DB) (int, error) {
 
 	// 给 admin 角色分配全部默认菜单（幂等，只插缺失的关联行）
 	var adminRole models.SystemRole
-	if err := db.Where("role_code = ?", "admin").First(&adminRole).Error; err == nil {
+	if err := db.Where("role_code = ?", constants.RoleCodeAdmin).First(&adminRole).Error; err == nil {
 		var assignedIDs []uint
 		if err := db.Model(&models.SystemRoleMenu{}).
 			Where("role_id = ?", adminRole.ID).

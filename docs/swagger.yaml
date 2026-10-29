@@ -187,6 +187,10 @@ definitions:
     properties:
       expiresAt:
         type: integer
+      refreshExpiresAt:
+        type: integer
+      refreshToken:
+        type: string
       token:
         type: string
       userInfo:
@@ -231,6 +235,7 @@ definitions:
         type: string
     required:
     - password
+    - roleId
     - username
     type: object
   models.SystemUserUpdateReq:
@@ -431,7 +436,7 @@ paths:
     post:
       consumes:
       - application/json
-      description: 用户登录接口，需要验证码，返回JWT token
+      description: 用户登录接口，需要验证码，返回双Token（短期accessToken + 长期refreshToken）
       parameters:
       - description: 登录参数（含验证码）
         in: body
@@ -468,7 +473,12 @@ paths:
       - 系统管理-认证
   /api/v1/system/login-logs:
     delete:
-      description: 清空所有登录日志（危险操作）
+      description: 按保留天数清理登录日志（默认保留30天，days=0时清空所有）
+      parameters:
+      - description: 保留最近多少天的日志，默认30
+        in: query
+        name: days
+        type: integer
       produces:
       - application/json
       responses:
@@ -557,7 +567,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: 用户登出，token将被加入黑名单
+      description: 用户登出，accessToken 与 refreshToken 均被加入黑名单（refreshToken 经 X-Refresh-Token
+        头携带）
       produces:
       - application/json
       responses:
@@ -721,7 +732,12 @@ paths:
       - 系统管理-菜单
   /api/v1/system/operation-logs:
     delete:
-      description: 清空所有操作日志（危险操作）
+      description: 按保留天数清理操作日志（默认保留30天，days=0时清空所有）
+      parameters:
+      - description: 保留最近多少天的日志，默认30
+        in: query
+        name: days
+        type: integer
       produces:
       - application/json
       responses:
@@ -810,9 +826,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: 使用当前token刷新，返回新的token和过期时间。刷新前会校验token有效性、黑名单、用户状态及密码版本。
+      description: 使用 refreshToken 换取新的 accessToken/refreshToken。refreshToken 必须有效且未被注销。
       parameters:
-      - description: Bearer token
+      - description: Bearer refreshToken
         in: header
         name: Authorization
         required: true

@@ -2,10 +2,16 @@ package util
 
 import (
 	"errors"
-	"time"
 	"go-vue-admin/conf"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+)
+
+// TokenType 常量
+const (
+	TokenTypeAccess  = "access"
+	TokenTypeRefresh = "refresh"
 )
 
 // CustomClaims 自定义声明结构体并内嵌jwt.RegisteredClaims
@@ -14,6 +20,7 @@ type CustomClaims struct {
 	Username        string `json:"username"`
 	RoleID          uint   `json:"roleId"`
 	PasswordVersion int    `json:"passwordVersion"`
+	TokenType       string `json:"tokenType"`
 	jwt.RegisteredClaims
 }
 
@@ -40,14 +47,33 @@ func (j *JWT) CreateToken(claims CustomClaims) (string, error) {
 	return token.SignedString(j.SigningKey)
 }
 
-// CreateClaims 创建Claims
-func (j *JWT) CreateClaims(baseClaims CustomClaims) CustomClaims {
-	expiresTime := time.Duration(conf.GetConfig().JWT.ExpiresTime) * time.Hour
+// CreateAccessClaims 创建 accessToken Claims（短期）
+func (j *JWT) CreateAccessClaims(baseClaims CustomClaims) CustomClaims {
+	expiresTime := conf.GetConfig().JWT.AccessTokenTTL()
 	claims := CustomClaims{
 		UserID:          baseClaims.UserID,
 		Username:        baseClaims.Username,
 		RoleID:          baseClaims.RoleID,
 		PasswordVersion: baseClaims.PasswordVersion,
+		TokenType:       TokenTypeAccess,
+		RegisteredClaims: jwt.RegisteredClaims{
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(expiresTime)),
+			Issuer:    conf.GetConfig().JWT.Issuer,
+			NotBefore: jwt.NewNumericDate(time.Now()),
+		},
+	}
+	return claims
+}
+
+// CreateRefreshClaims 创建 refreshToken Claims（长期）
+func (j *JWT) CreateRefreshClaims(baseClaims CustomClaims) CustomClaims {
+	expiresTime := conf.GetConfig().JWT.RefreshTokenTTL()
+	claims := CustomClaims{
+		UserID:          baseClaims.UserID,
+		Username:        baseClaims.Username,
+		RoleID:          baseClaims.RoleID,
+		PasswordVersion: baseClaims.PasswordVersion,
+		TokenType:       TokenTypeRefresh,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(expiresTime)),
 			Issuer:    conf.GetConfig().JWT.Issuer,
@@ -62,7 +88,7 @@ func (j *JWT) ParseToken(tokenString string) (*CustomClaims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &CustomClaims{}, func(token *jwt.Token) (interface{}, error) {
 		return j.SigningKey, nil
 	}, jwt.WithValidMethods([]string{"HS256"}))
-	
+
 	if err != nil {
 		switch {
 		case errors.Is(err, jwt.ErrTokenMalformed):
@@ -75,7 +101,7 @@ func (j *JWT) ParseToken(tokenString string) (*CustomClaims, error) {
 			return nil, TokenInvalid
 		}
 	}
-	
+
 	if token != nil {
 		if claims, ok := token.Claims.(*CustomClaims); ok && token.Valid {
 			return claims, nil
@@ -84,10 +110,10 @@ func (j *JWT) ParseToken(tokenString string) (*CustomClaims, error) {
 	return nil, TokenInvalid
 }
 
-// RefreshGracePeriod token过期后仍允许刷新的最大宽限期
+// RefreshGracePeriod 黑名单记录保留时长（原刷新宽限期语义已废除）
 const RefreshGracePeriod = 24 * time.Hour
 
-// ParseTokenIgnoreExpiry 解析token（校验签名，但忽略过期时间等claims校验，用于刷新宽限场景）
+// ParseTokenIgnoreExpiry 解析token（校验签名，但忽略过期时间等claims校验，仅用于登出时拉黑已过期 token）
 func (j *JWT) ParseTokenIgnoreExpiry(tokenString string) (*CustomClaims, error) {
 	token, err := jwt.ParseWithClaims(tokenString, &CustomClaims{}, func(token *jwt.Token) (interface{}, error) {
 		return j.SigningKey, nil
@@ -100,35 +126,4 @@ func (j *JWT) ParseTokenIgnoreExpiry(tokenString string) (*CustomClaims, error) 
 		return claims, nil
 	}
 	return nil, TokenInvalid
-}
-
-// RefreshToken 更新token
-func (j *JWT) RefreshToken(tokenString string) (string, error) {
-	token, err := jwt.ParseWithClaims(tokenString, &CustomClaims{}, func(token *jwt.Token) (interface{}, error) {
-		return j.SigningKey, nil
-	}, jwt.WithValidMethods([]string{"HS256"}))
-
-	if err != nil {
-		if errors.Is(err, jwt.ErrTokenExpired) {
-			token, parseErr := jwt.ParseWithClaims(tokenString, &CustomClaims{}, func(token *jwt.Token) (interface{}, error) {
-				return j.SigningKey, nil
-			}, jwt.WithoutClaimsValidation(), jwt.WithValidMethods([]string{"HS256"}))
-			if parseErr != nil {
-				return "", parseErr
-			}
-			if claims, ok := token.Claims.(*CustomClaims); ok {
-				claims.RegisteredClaims.ExpiresAt = jwt.NewNumericDate(time.Now().Add(time.Duration(conf.GetConfig().JWT.ExpiresTime) * time.Hour))
-				claims.RegisteredClaims.NotBefore = jwt.NewNumericDate(time.Now())
-				return j.CreateToken(*claims)
-			}
-		}
-		return "", err
-	}
-
-	if claims, ok := token.Claims.(*CustomClaims); ok && token.Valid {
-		claims.RegisteredClaims.ExpiresAt = jwt.NewNumericDate(time.Now().Add(time.Duration(conf.GetConfig().JWT.ExpiresTime) * time.Hour))
-		claims.RegisteredClaims.NotBefore = jwt.NewNumericDate(time.Now())
-		return j.CreateToken(*claims)
-	}
-	return "", TokenInvalid
 }

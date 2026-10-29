@@ -2,13 +2,14 @@ package util
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/base64"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
-	"crypto/rand"
 	"math/big"
+	"os"
 	"sort"
 	"sync"
 	"time"
@@ -132,9 +133,9 @@ const (
 )
 
 var (
-	bgColor      = color.RGBA{245, 245, 245, 255}
-	fontColors   = []color.RGBA{{0x22, 0x22, 0x22, 0xFF}, {0xCC, 0x33, 0x33, 0xFF}, {0x33, 0x66, 0xCC, 0xFF}, {0x33, 0x99, 0x33, 0xFF}}
-	noiseColors  = []color.RGBA{{0xAA, 0xAA, 0xAA, 0xFF}, {0xCC, 0xCC, 0xCC, 0xFF}}
+	bgColor     = color.RGBA{245, 245, 245, 255}
+	fontColors  = []color.RGBA{{0x22, 0x22, 0x22, 0xFF}, {0xCC, 0x33, 0x33, 0xFF}, {0x33, 0x66, 0xCC, 0xFF}, {0x33, 0x99, 0x33, 0xFF}}
+	noiseColors = []color.RGBA{{0xAA, 0xAA, 0xAA, 0xFF}, {0xCC, 0xCC, 0xCC, 0xFF}}
 )
 
 // GenerateCaptcha 生成验证码，返回验证码ID、验证码内容和base64图片
@@ -151,6 +152,13 @@ func GenerateCaptcha() (id, code, base64Img string) {
 func VerifyCaptcha(id, answer string) bool {
 	if id == "" || answer == "" {
 		return false
+	}
+	// 测试旁路：仅用于自动化测试环境。
+	// 设置环境变量 GOVUEADMIN_TEST_CAPTCHA（如 "0000"）后，answer 等于该值的请求
+	// 直接放行（不校验验证码ID与存储），使 e2e 脚本可以绕过图形验证码。
+	// 生产环境切勿设置该变量，否则任意人可用该万能码通过登录验证码校验。
+	if bypass := os.Getenv("GOVUEADMIN_TEST_CAPTCHA"); bypass != "" && answer == bypass {
+		return true
 	}
 	return defaultCaptchaStore.Get(id, answer)
 }

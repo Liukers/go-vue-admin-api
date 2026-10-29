@@ -2,14 +2,11 @@ package flag
 
 import (
 	"fmt"
+	"go-vue-admin/core"
 	"go-vue-admin/global"
 	"go-vue-admin/models"
+	"go-vue-admin/models/constants"
 	"go-vue-admin/util"
-	"os"
-
-	"github.com/casbin/casbin/v2"
-	"github.com/casbin/casbin/v2/model"
-	gormadapter "github.com/casbin/gorm-adapter/v3"
 )
 
 // ResetAdminPassword 重置管理员密码为 admin123
@@ -109,6 +106,9 @@ func MigrateDB() {
 		return
 	}
 
+	// 旧库 username 唯一索引残留会拦截软删重建同名用户，显式降级（原因见函数文档）
+	downgradeUsernameUniqueIndex()
+
 	// 修复表字符集
 	fixCharset()
 
@@ -118,6 +118,85 @@ func MigrateDB() {
 	initBaseData()
 
 	fmt.Println("数据库初始化完成")
+}
+
+// downgradeUsernameUniqueIndex 将 system_user 表 username 列上残留的唯一索引降级为普通索引
+// GORM AutoMigrate 只增不删索引，models 中 username 已从 uniqueIndex 改为 index 后，
+// 旧库的唯一索引（GORM 命名 uk_system_user_username，或任何仅覆盖 username 列的唯一索引）
+// 仍会拦截软删除后重建同名用户（duplicate entry），这里显式 DROP 后重建为普通索引。
+// 只处理列集合恰好为 {username} 的唯一索引，绝不动其他唯一索引/联合索引/主键。
+func downgradeUsernameUniqueIndex() {
+	db := global.DB
+
+	// 找出 system_user 表上所有"唯一且仅覆盖 username 一列"的索引
+	type uniqueIndexRow struct {
+		IndexName string
+		ColumnCnt int
+		OtherCnt  int
+	}
+	var rows []uniqueIndexRow
+	err := db.Raw(`
+		SELECT INDEX_NAME, COUNT(*) AS column_cnt, SUM(COLUMN_NAME != 'username') AS other_cnt
+		FROM information_schema.STATISTICS
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'system_user' AND NON_UNIQUE = 0
+		GROUP BY INDEX_NAME
+		HAVING column_cnt = 1 AND other_cnt = 0
+	`).Scan(&rows).Error
+	if err != nil {
+		global.Log.Warnf("检查 username 唯一索引失败（跳过降级，软删除重建同名用户可能报唯一冲突）: %v", err)
+		return
+	}
+
+	if len(rows) == 0 {
+		global.Log.Info("username 列无唯一索引残留，无需降级")
+	} else {
+		for _, row := range rows {
+			global.Log.Infof("发现 username 唯一索引 %s，执行降级为普通索引...", row.IndexName)
+			if err := db.Exec(fmt.Sprintf("ALTER TABLE system_user DROP INDEX %s", row.IndexName)).Error; err != nil {
+				global.Log.Errorf("删除唯一索引 %s 失败: %v", row.IndexName, err)
+				continue
+			}
+			global.Log.Infof("唯一索引 %s 已删除", row.IndexName)
+		}
+	}
+
+	// 提示被跳过的联合唯一索引（包含 username 但还覆盖其他列），由人工确认，避免误删
+	var skipped []string
+	if err := db.Raw(`
+		SELECT INDEX_NAME FROM information_schema.STATISTICS
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'system_user' AND NON_UNIQUE = 0
+		  AND INDEX_NAME != 'PRIMARY' AND COLUMN_NAME = 'username'
+		  AND INDEX_NAME NOT IN (
+			  SELECT INDEX_NAME FROM information_schema.STATISTICS
+			  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'system_user' AND NON_UNIQUE = 0
+			  GROUP BY INDEX_NAME HAVING COUNT(*) = 1 AND SUM(COLUMN_NAME != 'username') = 0
+		  )
+		GROUP BY INDEX_NAME
+	`).Scan(&skipped).Error; err != nil {
+		global.Log.Warnf("检查 username 联合唯一索引失败: %v", err)
+	}
+	for _, name := range skipped {
+		global.Log.Warnf("唯一索引 %s 同时包含 username 与其他列，为避免误删未自动处理；如确认需降级请手动执行", name)
+	}
+
+	// 确保降级后 username 上仍有普通索引（AutoMigrate 通常已建好 idx_system_user_username，这里兜底）
+	var normalCnt int64
+	if err := db.Raw(`
+		SELECT COUNT(DISTINCT INDEX_NAME) FROM information_schema.STATISTICS
+		WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'system_user'
+		  AND COLUMN_NAME = 'username' AND NON_UNIQUE = 1
+	`).Scan(&normalCnt).Error; err != nil {
+		global.Log.Warnf("检查 username 普通索引失败: %v", err)
+		return
+	}
+	if normalCnt == 0 {
+		if err := db.Exec("ALTER TABLE system_user ADD INDEX idx_system_user_username (username)").Error; err != nil {
+			global.Log.Warnf("重建 username 普通索引失败: %v", err)
+		} else {
+			global.Log.Info("已为 username 重建普通索引 idx_system_user_username")
+		}
+	}
+	global.Log.Info("username 唯一索引降级完成")
 }
 
 // fixCharset 修复所有表的字符集为 utf8mb4
@@ -133,7 +212,7 @@ func fixCharset() {
 		"system_operation_log",
 		"system_login_log",
 	}
-	
+
 	for _, table := range tables {
 		sql := fmt.Sprintf("ALTER TABLE %s CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", table)
 		if err := db.Exec(sql).Error; err != nil {
@@ -142,7 +221,7 @@ func fixCharset() {
 			fmt.Printf("  表 %s 字符集已设置为 utf8mb4\n", table)
 		}
 	}
-	
+
 	// 修复长文本列字符集
 	columns := []struct {
 		table  string
@@ -154,9 +233,9 @@ func fixCharset() {
 		{"system_operation_log", "error_message", "TEXT"},
 		{"system_login_log", "message", "VARCHAR(255)"},
 	}
-	
+
 	for _, col := range columns {
-		sql := fmt.Sprintf("ALTER TABLE %s MODIFY %s %s CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci", 
+		sql := fmt.Sprintf("ALTER TABLE %s MODIFY %s %s CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci",
 			col.table, col.column, col.ctype)
 		if err := db.Exec(sql).Error; err != nil {
 			fmt.Printf("  修复列 %s.%s 字符集失败: %v\n", col.table, col.column, err)
@@ -164,7 +243,7 @@ func fixCharset() {
 			fmt.Printf("  列 %s.%s 字符集已设置为 utf8mb4\n", col.table, col.column)
 		}
 	}
-	
+
 	fmt.Println("表字符集修复完成")
 }
 
@@ -187,7 +266,7 @@ func initBaseData() {
 	// 创建超级管理员角色
 	adminRole := models.SystemRole{
 		RoleName:    "超级管理员",
-		RoleCode:    "admin",
+		RoleCode:    constants.RoleCodeAdmin,
 		Description: "系统超级管理员，拥有所有权限",
 		Status:      1,
 		Sort:        0,
@@ -281,7 +360,7 @@ func initSystemSetting() {
 
 // initCasbinPolicy 初始化Casbin策略（按角色菜单为所有角色全量重建）
 func initCasbinPolicy() {
-	e, err := newCasbinEnforcer()
+	e, err := core.NewCasbinEnforcer()
 	if err != nil {
 		fmt.Printf("%v\n", err)
 		return
@@ -291,33 +370,4 @@ func initCasbinPolicy() {
 		return
 	}
 	fmt.Println("Casbin权限初始化完成")
-}
-
-// newCasbinEnforcer 创建Casbin Enforcer（模型文件存在则从文件加载，否则使用内联配置）
-func newCasbinEnforcer() (*casbin.SyncedEnforcer, error) {
-	adapter, err := gormadapter.NewAdapterByDB(global.DB)
-	if err != nil {
-		return nil, fmt.Errorf("创建Casbin适配器失败: %v", err)
-	}
-
-	var m model.Model
-	modelPath := global.Config.Casbin.ModelPath
-	if modelPath != "" {
-		if _, statErr := os.Stat(modelPath); statErr == nil {
-			m, err = model.NewModelFromFile(modelPath)
-		} else {
-			m, err = model.NewModelFromString(global.Config.System.CasbinConfig)
-		}
-	} else {
-		m, err = model.NewModelFromString(global.Config.System.CasbinConfig)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("加载Casbin模型失败: %v", err)
-	}
-
-	e, err := casbin.NewSyncedEnforcer(m, adapter)
-	if err != nil {
-		return nil, fmt.Errorf("创建Casbin Enforcer失败: %v", err)
-	}
-	return e, nil
 }

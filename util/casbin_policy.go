@@ -42,7 +42,7 @@ func SyncRoleCasbinPolicies(e *casbin.SyncedEnforcer, roleID uint) error {
 
 	// 超级管理员授予全部接口权限
 	// 注意：matcher 为 keyMatch2，"/*" 会被转换为 "/.*" 匹配所有路径
-	if role.RoleCode == "admin" {
+	if role.RoleCode == constants.RoleCodeAdmin {
 		if _, err := e.AddPolicy(roleKey, "/*", "*"); err != nil {
 			return fmt.Errorf("添加管理员通配策略失败: %v", err)
 		}

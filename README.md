@@ -9,8 +9,9 @@
 ### 功能特性
 
 - ✅ RESTful API 设计
-- ✅ JWT 认证与授权（支持自动刷新）
-- ✅ Token 黑名单（登出即失效）
+- ✅ JWT 双 Token 认证（accessToken + refreshToken，支持 7 天免登录）
+- ✅ Token 黑名单（登出即失效，支持 accessToken/refreshToken 双拉黑）
+- ✅ refreshToken 旋转（调用刷新接口后旧 refreshToken 立即失效）
 - ✅ RBAC 权限管理（用户/角色/菜单）
 - ✅ 限流保护（登录/API 双限流）
 - ✅ 密码加密存储（bcrypt）
@@ -33,15 +34,19 @@
 - ✅ 操作日志异步写入 + 字段级脱敏（密码等敏感字段不落盘）
 - ✅ 参数校验友好中文提示
 - ✅ 系统设置内存缓存（更新后主动失效）
+- ✅ 单元测试覆盖核心链路（`make test`，基于 sqlite 内存库，无需 MySQL）
 
 ## 🏗️ 技术栈
 
-- **语言**: Go 1.24+
+- **语言**: Go 1.25+
 - **框架**: Gin
 - **ORM**: GORM
 - **数据库**: MySQL 5.7+
 - **文档**: Swagger
-- **认证**: JWT
+- **认证**: JWT v5（双 Token）
+- **鉴权**: Casbin
+- **配置**: Viper（热更新）
+- **日志**: logrus
 
 ## 📁 项目结构
 
@@ -73,7 +78,8 @@
 │   ├── casbin_policy.go # Casbin策略生成（唯一入口）
 │   ├── ensure_menus.go  # 默认菜单数据幂等迁移
 │   ├── captcha.go       # 验证码生成与校验（内存 TTL 存储）
-│   └── jwt.go           # JWT 签发/解析/刷新
+│   ├── jwt.go           # JWT 签发/解析/刷新（accessToken/refreshToken 双 Token）
+│   └── role_cache.go    # 角色名缓存（用于操作日志展示，角色变更后自动失效）
 ├── global/              # 全局变量
 ├── conf/                # 配置加载（热更新原子替换，见 conf.GetConfig()）
 ├── core/                # 核心初始化
@@ -82,6 +88,7 @@
 │   ├── validator.go     # 自定义 Gin 校验器（phone / password / status）
 │   └── logrus.go        # 日志按日轮转 + 保留期清理
 ├── flag/                # 命令行工具
+├── AGENTS.md            # AI 编码代理与新开发者的架构/约定入口手册
 ├── setting.example.yaml # 配置模板（复制为 setting.yaml 后使用）
 ├── setting.yaml         # 本地配置（含敏感信息，已被 .gitignore 忽略，请勿提交）
 ├── Makefile             # 快捷命令
@@ -150,10 +157,10 @@ swag init -g main.go -o ./docs
 
 | 分类 | 接口路径                | 说明         |
 | ---- | ----------------------- | ------------ |
-| 认证 | `/api/v1/system/login`  | 用户登录（需验证码） |
-| 认证 | `/api/v1/system/logout` | 用户登出     |
+| 认证 | `/api/v1/system/login`  | 用户登录（需验证码），返回 accessToken + refreshToken |
+| 认证 | `/api/v1/system/logout` | 用户登出，同时拉黑 accessToken 与 refreshToken |
 | 认证 | `/api/v1/system/captcha` | 获取验证码图片 |
-| 认证 | `/api/v1/system/refresh-token` | 刷新 JWT Token |
+| 认证 | `/api/v1/system/refresh-token` | 使用 refreshToken 换取新的双 Token |
 | 用户 | `/api/v1/system/user/*` | 用户管理     |
 | 角色 | `/api/v1/system/role/*` | 角色管理     |
 | 菜单 | `/api/v1/system/menu/*` | 菜单管理     |
@@ -166,7 +173,7 @@ swag init -g main.go -o ./docs
 
 ### 环境要求
 
-- Go 1.24+
+- Go 1.25+
 - MySQL 5.7+
 
 ### 1. 克隆项目
@@ -209,22 +216,35 @@ mysql:
   password: "your-password"
   max-idle-conns: 10
   max-open-conns: 100
+  log-mode: info # 生产环境建议改为 warn，避免全量SQL及参数进入日志
 
 jwt:
   signing-key: your-secret-key # JWT签名密钥（生产环境必须修改）
-  expires-time: 24 # token过期时间（小时）
-  buffer-time: 1 # 缓冲时间（小时）
+  access-token-expires-time: 2  # accessToken 过期时间（小时，支持小数如 0.02=72秒），用于访问业务接口
+  refresh-token-expires-time: 168 # refreshToken 过期时间（小时），用于换取新的 accessToken，建议 7 天以上
+  # expires-time: 24 # 兼容旧配置：当 access-token-expires-time 未配置时生效
+  buffer-time: 1 # 自动刷新缓冲时间（小时，支持小数）：accessToken 过期前多久触发无感刷新
+  issuer: go-vue-admin # JWT签发者
 
 # 跨域配置（CORS）
-# 开发环境：allow-all: true 允许所有来源
-# 生产环境：设置 allow-all: false，在 whitelist 中配置前端域名
+# 开发环境：如需调试可临时将 allow-all 设为 true，但会忽略 whitelist
+# 生产环境：必须设置 allow-all: false，在 whitelist 中配置前端域名
+# 注意：whitelist 条目的 allow-headers/allow-methods/expose-headers 留空时使用内置默认值
+# （默认允许头已包含 X-Refresh-Token，前端登出请求依赖它）
 cors:
-  allow-all: true
+  mode: strict-whitelist
+  allow-all: false
   whitelist:
-    - allow-origin: "http://your-frontend-domain.com"
-      allow-headers: "content-type, authorization, x-requested-with"
+    - allow-origin: "http://localhost:8848" # 开发环境前端地址
+      allow-headers: "content-type, authorization, x-requested-with, x-refresh-token"
       allow-methods: "GET, POST, PUT, DELETE, OPTIONS"
+      expose-headers: "Content-Length, Access-Control-Allow-Origin, Access-Control-Allow-Headers, Content-Type, Authorization, X-Refresh-Token"
       allow-credentials: true
+    # - allow-origin: "https://your-frontend-domain.com" # 生产环境前端地址
+    #   allow-headers: "content-type, authorization, x-requested-with, x-refresh-token"
+    #   allow-methods: "GET, POST, PUT, DELETE, OPTIONS"
+    #   expose-headers: "Content-Length, Access-Control-Allow-Origin, Access-Control-Allow-Headers, Content-Type, Authorization, X-Refresh-Token"
+    #   allow-credentials: true
 ```
 
 ### 4. 运行
@@ -309,7 +329,7 @@ http://localhost:8080/swagger/index.html
 ### API 配置说明
 
 - **Base URL**：`http://localhost:8080/api/v1`
-- **认证方式**：JWT Token（Header: `Authorization: Bearer {token}`）
+- **认证方式**：JWT 双 Token（Header: `Authorization: Bearer {accessToken}`；刷新接口使用 `Authorization: Bearer {refreshToken}`）
 - **跨域支持**：已配置 CORS，支持浏览器端调用
 - **文档地址**：`http://localhost:8080/swagger/index.html`
 
@@ -356,15 +376,95 @@ make swagger
 swag init -g main.go -o ./docs
 ```
 
+### 单元测试
+
+```bash
+make test   # 等价于 go test -race ./...
+```
+
+测试基于 **sqlite 内存数据库**，运行测试无需 MySQL；涉及全局依赖（`global.DB`/`global.Log`）的测试会在用例内自行替换为内存实例。
+
+当前覆盖的核心链路：
+
+- JWT 双 Token 签发/解析（过期、错误密钥、token 类型混用拒绝）
+- Token 黑名单（加入/命中/幂等/过期清理/踢人下线）
+- 登录失败计数与锁定阈值
+- 用户软删除后重建同名用户（唯一索引降级回归）
+- 统一响应与错误码（`GetErrorMsg`/`AppError`/`res.Error` 不透传原始错误）
+- 自定义参数校验（phone / password / status）
+
+### AGENTS.md
+
+仓库根的 `AGENTS.md` 是 **AI 编码代理与新开发者的架构/约定入口手册**：目录职责、分层调用方向、错误处理与配置读取约定、关键机制速查（带文件:行号）、"改 XX 先读这些文件"索引。改动架构或约定时请同步更新它。
+
 ## 🔐 认证说明
 
-### JWT Token
+### 双 Token 认证机制
 
-登录接口返回的 token 需要在后续请求的 Header 中携带：
+本项目采用 **accessToken + refreshToken** 双 Token 机制，兼顾安全性与长周期免登录体验：
+
+| Token 类型 | 有效期（默认） | 用途 | 失效场景 |
+|------------|----------------|------|----------|
+| **accessToken** | 2 小时 | 访问业务接口 | 过期、登出、改密、被禁用/锁定 |
+| **refreshToken** | 7 天 | 换取新的 accessToken | 过期、登出、改密、被禁用/锁定 |
+
+#### 登录响应示例
+
+```json
+{
+  "code": 200,
+  "message": "success",
+  "data": {
+    "token": "{accessToken}",
+    "expiresAt": 1893456000,
+    "refreshToken": "{refreshToken}",
+    "refreshExpiresAt": 1894056000,
+    "userInfo": { ... }
+  }
+}
+```
+
+#### 访问业务接口
+
+在请求头中携带 accessToken：
 
 ```
-Authorization: Bearer {your-jwt-token}
+Authorization: Bearer {accessToken}
 ```
+
+#### accessToken 自动刷新
+
+当 accessToken 临近过期（默认过期前 1 小时），`JWTAuth` 中间件会自动签发新的 accessToken，并通过响应头返回：
+
+```
+X-Refresh-Token: {newAccessToken}
+```
+
+前端检测到该响应头后，更新本地 accessToken。
+
+#### accessToken 已过期后的续期
+
+若 accessToken 已过期但 refreshToken 仍有效，前端应使用 refreshToken 调用 `/api/v1/system/refresh-token`：
+
+```
+Authorization: Bearer {refreshToken}
+```
+
+后端会返回新的双 Token，并将旧 refreshToken 加入黑名单。
+
+#### 登出
+
+登出接口需要同时携带 accessToken 和 refreshToken（refreshToken 通过 `X-Refresh-Token` header 传递），后端会同时将两个 Token 加入黑名单：
+
+```
+Authorization: Bearer {accessToken}
+X-Refresh-Token: {refreshToken}
+```
+
+#### 修改密码 / 禁用用户 / 禁用角色
+
+- 修改密码后 `passwordVersion` 递增，旧双 Token 立即失效。
+- 用户被禁用或角色被禁用后，已签发的 Token 即时失效。
 
 ### 权限控制
 
@@ -417,6 +517,9 @@ make reset-db
 # 重置管理员密码
 make reset-pwd
 
+# 运行单元测试（sqlite 内存库，无需 MySQL）
+make test
+
 # 查看所有命令
 make help
 ```
@@ -449,11 +552,14 @@ go build -o go-vue-admin-api
 
 部署前必须修改以下配置：
 
-1. **修改 JWT 密钥**（`setting.yaml`）
+1. **修改 JWT 密钥与 Token 有效期**（`setting.yaml`）
 
    ```yaml
    jwt:
      signing-key: your-strong-secret-key-here # 生产环境必须使用强密钥（可用 openssl rand -base64 48 生成）
+     access-token-expires-time: 2   # accessToken 过期时间（小时，支持小数如 0.02=72秒，便于测试无感刷新）
+     refresh-token-expires-time: 168 # refreshToken 过期时间（小时），即 7 天免登录
+     buffer-time: 1 # accessToken 过期前 1 小时自动无感刷新
    ```
 
    > release 模式下若检测到已知弱密钥，服务将拒绝启动；debug 模式仅打印警告。
@@ -487,11 +593,13 @@ go build -o go-vue-admin-api
 5. **配置 CORS 白名单**
    ```yaml
    cors:
+     mode: strict-whitelist
      allow-all: false # 关闭允许所有
      whitelist:
        - allow-origin: "https://your-frontend-domain.com"
-         allow-headers: "content-type, authorization, x-requested-with"
+         allow-headers: "content-type, authorization, x-requested-with, x-refresh-token"
          allow-methods: "GET, POST, PUT, DELETE, OPTIONS"
+         expose-headers: "Content-Length, Access-Control-Allow-Origin, Access-Control-Allow-Headers, Content-Type, Authorization, X-Refresh-Token"
          allow-credentials: true
    ```
 
@@ -516,6 +624,21 @@ cp go-vue-admin-api setting.yaml /opt/go-admin/
 ./go-vue-admin-api -db
 ```
 
+> **注意**：近期更新涉及以下表结构变更，`go run main.go -db` 会自动完成迁移（幂等）：
+> - `system_user` 表新增 `deleted_at` 软删除字段
+> - `system_user` 表的 `username` 唯一索引改为普通索引（避免软删除后唯一冲突）
+> - `token_blacklist` 表新增 `token_type` 和 `user_id` 字段
+>
+> 若选择手动升级，也可执行（唯一索引名以实际为准，可用 `SHOW INDEX FROM system_user` 查看，GORM 默认命名为 `uk_system_user_username`）：
+> ```sql
+> ALTER TABLE system_user ADD COLUMN deleted_at DATETIME(3) NULL;
+> ALTER TABLE system_user DROP INDEX uk_system_user_username;
+> ALTER TABLE system_user ADD INDEX idx_system_user_username (username);
+> ALTER TABLE token_blacklist ADD COLUMN token_type VARCHAR(32) NOT NULL DEFAULT 'access' COMMENT 'Token类型: access/refresh';
+> ALTER TABLE token_blacklist ADD COLUMN user_id BIGINT DEFAULT 0 COMMENT '所属用户ID';
+> ALTER TABLE token_blacklist ADD INDEX idx_user_id (user_id);
+> ```
+
 ### 运维
 
 - **健康检查**：`GET /healthz`（无需鉴权），供容器/负载均衡探活
@@ -526,7 +649,7 @@ cp go-vue-admin-api setting.yaml /opt/go-admin/
 ### Docker 部署
 
 ```dockerfile
-FROM golang:1.24-alpine AS builder
+FROM golang:1.25-alpine AS builder
 WORKDIR /app
 COPY . .
 RUN go build -o go-vue-admin-api main.go

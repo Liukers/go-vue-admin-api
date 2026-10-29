@@ -142,13 +142,18 @@ func (a *SystemLogApi) DeleteLoginLog(c *gin.Context) {
 // ClearOperationLog
 // @Tags 系统管理-日志
 // @Summary 清空操作日志
-// @Description 清空所有操作日志（危险操作）
+// @Description 按保留天数清理操作日志（默认保留30天，days=0时清空所有）
 // @Produce json
 // @Security BearerAuth
+// @Param days query int false "保留最近多少天的日志，默认30"
 // @Success 200 {object} res.Response "清空成功"
 // @Router /api/v1/system/operation-logs [delete]
 func (a *SystemLogApi) ClearOperationLog(c *gin.Context) {
-	if err := systemLogService.ClearOperationLog(); err != nil {
+	days := util.StringToInt(c.DefaultQuery("days", "30"))
+	if days < 0 {
+		days = 30
+	}
+	if err := systemLogService.ClearOperationLog(days); err != nil {
 		res.Error(c, err)
 		return
 	}
@@ -159,13 +164,18 @@ func (a *SystemLogApi) ClearOperationLog(c *gin.Context) {
 // ClearLoginLog
 // @Tags 系统管理-日志
 // @Summary 清空登录日志
-// @Description 清空所有登录日志（危险操作）
+// @Description 按保留天数清理登录日志（默认保留30天，days=0时清空所有）
 // @Produce json
 // @Security BearerAuth
+// @Param days query int false "保留最近多少天的日志，默认30"
 // @Success 200 {object} res.Response "清空成功"
 // @Router /api/v1/system/login-logs [delete]
 func (a *SystemLogApi) ClearLoginLog(c *gin.Context) {
-	if err := systemLogService.ClearLoginLog(); err != nil {
+	days := util.StringToInt(c.DefaultQuery("days", "30"))
+	if days < 0 {
+		days = 30
+	}
+	if err := systemLogService.ClearLoginLog(days); err != nil {
 		res.Error(c, err)
 		return
 	}

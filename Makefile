@@ -38,9 +38,9 @@ clean:
 	rm -f admin-server
 	rm -rf ./docs/swagger.json ./docs/swagger.yaml
 
-# 运行测试
+# 运行测试（含竞态检测；DB 相关测试用 sqlite 内存库，无需外部依赖）
 test:
-	go test -v ./...
+	go test -race ./...
 
 # 下载依赖
 deps:

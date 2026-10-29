@@ -2,22 +2,22 @@ package core
 
 import (
 	"fmt"
+	"go-vue-admin/global"
 	"os"
 	"path"
 	"sync"
 	"time"
-	"go-vue-admin/global"
 
 	"github.com/sirupsen/logrus"
 )
 
 // rotateWriter 支持按天轮转的日志写入器
 type rotateWriter struct {
-	mu         sync.Mutex
-	dir        string
-	file       *os.File
-	currentDay string
-	stdout     *os.File
+	mu            sync.Mutex
+	dir           string
+	file          *os.File
+	currentDay    string
+	stdout        *os.File
 	enableConsole bool
 }
 

@@ -6,6 +6,7 @@ import (
 	"go-vue-admin/global"
 	"go-vue-admin/models"
 	v1 "go-vue-admin/services/v1"
+	"go-vue-admin/util"
 	"io"
 	"strings"
 	"sync"
@@ -64,9 +65,6 @@ func truncateString(s string, max int) string {
 	}
 	return string(runes[:max]) + "..."
 }
-
-// 角色名称缓存（角色名极少变更，仅用于日志展示，允许短暂不一致）
-var roleNameCache sync.Map // map[uint]string
 
 // OperationLog 操作日志中间件
 func OperationLog() gin.HandlerFunc {
@@ -156,7 +154,6 @@ func OperationLog() gin.HandlerFunc {
 			CreatedAt:     models.LocalTime(time.Now()),
 		}
 
-		// 异步入库，不阻塞响应；队列满时丢弃并告警
 		select {
 		case operationLogChan <- log:
 		default:
@@ -165,22 +162,13 @@ func OperationLog() gin.HandlerFunc {
 	}
 }
 
-// getRoleName 获取角色名称（带缓存）
+// getRoleName 获取角色名称（使用全局缓存）
 func getRoleName(roleId interface{}) string {
 	rid, ok := roleId.(uint)
 	if !ok || rid == 0 {
 		return ""
 	}
-	if cached, ok := roleNameCache.Load(rid); ok {
-		return cached.(string)
-	}
-	var role models.SystemRole
-	if err := global.DB.First(&role, rid).Error; err != nil {
-		global.Log.Warnf("查询角色失败: %v", err)
-		return ""
-	}
-	roleNameCache.Store(rid, role.RoleName)
-	return role.RoleName
+	return util.GetRoleName(rid)
 }
 
 // maskSensitiveJSON 对JSON请求体中的敏感字段值脱敏（替换为 ***，保留其余内容）
@@ -235,7 +223,6 @@ type bodyLogWriter struct {
 	mu   *sync.Mutex
 }
 
-// Write 实现Write方法（线程安全）
 func (w *bodyLogWriter) Write(b []byte) (int, error) {
 	w.mu.Lock()
 	w.body.Write(b)
@@ -243,7 +230,6 @@ func (w *bodyLogWriter) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// getUint 安全获取uint
 func getUint(v interface{}) uint {
 	if v == nil {
 		return 0
@@ -254,7 +240,6 @@ func getUint(v interface{}) uint {
 	return 0
 }
 
-// getString 安全获取string
 func getString(v interface{}) string {
 	if v == nil {
 		return ""
@@ -265,7 +250,6 @@ func getString(v interface{}) string {
 	return ""
 }
 
-// getErrorMessage 获取错误信息
 func getErrorMessage(c *gin.Context) string {
 	if len(c.Errors) > 0 {
 		return c.Errors.String()

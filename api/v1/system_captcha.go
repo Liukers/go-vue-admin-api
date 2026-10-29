@@ -19,7 +19,7 @@ type SystemCaptchaApi struct{}
 func (a *SystemCaptchaApi) GetCaptcha(c *gin.Context) {
 	id, _, base64Img := util.GenerateCaptcha()
 	res.Success(c, map[string]string{
-		"captchaId": id,
+		"captchaId":  id,
 		"captchaImg": base64Img,
 	})
 }

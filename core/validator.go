@@ -1,8 +1,8 @@
 package core
 
 import (
-	"regexp"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -37,9 +37,7 @@ func InitValidator() {
 // 预编译正则（避免每次校验重复编译）
 var (
 	phoneRegex = regexp.MustCompile(`^1[3-9]\d{9}$`)
-	// Go RE2 不支持 \u 转义，匹配中文用 \p{Han}
-	// （原代码用 MatchString+忽略 error 的方式调用 \u4E00，正则编译一直失败，
-	//   "不能包含中文"规则此前实际从未生效，此处一并修正）
+	// Go RE2 不支持 \u 转义，中文用 \p{Han}
 	chineseRegex = regexp.MustCompile(`\p{Han}`)
 	digitRegex   = regexp.MustCompile(`[0-9]`)
 	lowerRegex   = regexp.MustCompile(`[a-z]`)

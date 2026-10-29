@@ -64,18 +64,3 @@ func (a *SystemSettingApi) UpdateSystemSetting(c *gin.Context) {
 
 	res.Success(c, nil)
 }
-
-// IsOperationLogEnabled 检查操作日志是否开启（内部使用）
-func IsOperationLogEnabled() bool {
-	return systemSettingService.IsOperationLogEnabled()
-}
-
-// IsLoginLogEnabled 检查登录日志是否开启（内部使用）
-func IsLoginLogEnabled() bool {
-	return systemSettingService.IsLoginLogEnabled()
-}
-
-// GetSettingForMenu 获取设置用于菜单显示控制（内部使用）
-func GetSettingForMenu() (*models.SystemSetting, error) {
-	return systemSettingService.GetSetting()
-}

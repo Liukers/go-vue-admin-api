@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"go-vue-admin/global"
 	"go-vue-admin/util"
 	"os"
@@ -10,12 +11,12 @@ import (
 	gormadapter "github.com/casbin/gorm-adapter/v3"
 )
 
-// InitCasbin 初始化Casbin权限管理
-func InitCasbin() *casbin.SyncedEnforcer {
+// NewCasbinEnforcer 创建Casbin Enforcer（只负责构建，不加载/同步策略）
+// 启动初始化和命令行迁移共用此入口
+func NewCasbinEnforcer() (*casbin.SyncedEnforcer, error) {
 	adapter, err := gormadapter.NewAdapterByDB(global.DB)
 	if err != nil {
-		global.Log.Errorf("创建Casbin适配器失败: %v", err)
-		return nil
+		return nil, fmt.Errorf("创建Casbin适配器失败: %v", err)
 	}
 
 	var m model.Model
@@ -24,28 +25,34 @@ func InitCasbin() *casbin.SyncedEnforcer {
 		if _, err := os.Stat(modelPath); err == nil {
 			m, err = model.NewModelFromFile(modelPath)
 			if err != nil {
-				global.Log.Errorf("从文件加载Casbin模型失败: %v", err)
-				return nil
+				return nil, fmt.Errorf("从文件加载Casbin模型失败: %v", err)
 			}
 		} else {
 			m, err = model.NewModelFromString(global.Config.System.CasbinConfig)
 			if err != nil {
-				global.Log.Errorf("加载Casbin模型失败: %v", err)
-				return nil
+				return nil, fmt.Errorf("加载Casbin模型失败: %v", err)
 			}
 		}
 	} else {
 		m, err = model.NewModelFromString(global.Config.System.CasbinConfig)
 		if err != nil {
-			global.Log.Errorf("加载Casbin模型失败: %v", err)
-			return nil
+			return nil, fmt.Errorf("加载Casbin模型失败: %v", err)
 		}
 	}
 
 	// 创建Enforcer（SyncedEnforcer 线程安全，允许与请求路径上的策略变更并发）
 	e, err := casbin.NewSyncedEnforcer(m, adapter)
 	if err != nil {
-		global.Log.Errorf("创建Casbin Enforcer失败: %v", err)
+		return nil, fmt.Errorf("创建Casbin Enforcer失败: %v", err)
+	}
+	return e, nil
+}
+
+// InitCasbin 初始化Casbin权限管理
+func InitCasbin() *casbin.SyncedEnforcer {
+	e, err := NewCasbinEnforcer()
+	if err != nil {
+		global.Log.Errorf("%v", err)
 		return nil
 	}
 

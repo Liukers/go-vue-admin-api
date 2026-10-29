@@ -1,9 +1,10 @@
 package middleware
 
 import (
+	"go-vue-admin/conf"
+	"go-vue-admin/global"
 	"net/http"
 	"net/url"
-	"go-vue-admin/conf"
 
 	"github.com/gin-gonic/gin"
 )
@@ -28,17 +29,38 @@ func Cors() gin.HandlerFunc {
 		cfg := conf.GetConfig().Cors
 		var isAllowed bool
 
+		// 默认允许的跨域头/方法，可通过白名单配置覆盖
+		allowMethods := "POST, GET, OPTIONS, PUT, DELETE, UPDATE, PATCH"
+		allowHeaders := "Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Token, X-Refresh-Token"
+		exposeHeaders := "Content-Length, Access-Control-Allow-Origin, Access-Control-Allow-Headers, Content-Type, Authorization, X-Refresh-Token"
+
+		// 严格白名单模式下如果同时开启 allow-all，会绕过白名单校验，属于危险配置
+		if cfg.Mode == "strict-whitelist" && cfg.AllowAll {
+			global.Log.Warn("CORS 配置冲突：strict-whitelist 与 allow-all 同时开启，allow-all 已生效；生产环境请将 allow-all 设为 false")
+		}
+
 		if cfg.AllowAll {
 			// 如果明确配置了允许所有，使用通配符（但不允许携带凭证）
 			c.Header("Access-Control-Allow-Origin", "*")
 			c.Header("Access-Control-Allow-Credentials", "false")
 			isAllowed = true
 		} else if len(cfg.Whitelist) > 0 {
-			for _, whitelist := range cfg.Whitelist {
+			for i := range cfg.Whitelist {
+				whitelist := &cfg.Whitelist[i]
 				if isValidOrigin(origin, whitelist.AllowOrigin) != "" {
 					c.Header("Access-Control-Allow-Origin", whitelist.AllowOrigin)
 					if whitelist.AllowCredentials {
 						c.Header("Access-Control-Allow-Credentials", "true")
+					}
+					// 白名单条目中的 AllowMethods/AllowHeaders/ExposeHeaders 非空时覆盖默认值
+					if whitelist.AllowMethods != "" {
+						allowMethods = whitelist.AllowMethods
+					}
+					if whitelist.AllowHeaders != "" {
+						allowHeaders = whitelist.AllowHeaders
+					}
+					if whitelist.ExposeHeaders != "" {
+						exposeHeaders = whitelist.ExposeHeaders
 					}
 					isAllowed = true
 					break
@@ -57,9 +79,9 @@ func Cors() gin.HandlerFunc {
 			c.Header("Access-Control-Allow-Credentials", "false")
 		}
 
-		c.Header("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE, UPDATE, PATCH")
-		c.Header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Token")
-		c.Header("Access-Control-Expose-Headers", "Content-Length, Access-Control-Allow-Origin, Access-Control-Allow-Headers, Content-Type, Authorization, X-Refresh-Token")
+		c.Header("Access-Control-Allow-Methods", allowMethods)
+		c.Header("Access-Control-Allow-Headers", allowHeaders)
+		c.Header("Access-Control-Expose-Headers", exposeHeaders)
 		c.Header("Access-Control-Max-Age", "86400")
 
 		if method == "OPTIONS" {

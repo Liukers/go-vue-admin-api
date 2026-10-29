@@ -2,27 +2,26 @@ package middleware
 
 import (
 	"fmt"
-	"strings"
-	"sync"
-	"time"
 	"go-vue-admin/conf"
 	"go-vue-admin/global"
 	"go-vue-admin/models"
 	"go-vue-admin/models/constants"
 	"go-vue-admin/models/res"
 	"go-vue-admin/util"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
 
 var tokenRefreshLocks sync.Map
 
-// tokenRefreshMu 使刷新锁的检查-设置原子化，
-// 防止同一用户并发刷新各自签发新 token
+// tokenRefreshMu 使刷新锁的检查-设置原子化
 var tokenRefreshMu sync.Mutex
 
-// tryLockRefresh 尝试获取刷新锁，防止同一用户并发刷新产生多个新 token
-func tryLockRefresh(userID uint) bool {
+// TryLockRefresh 尝试获取刷新锁，防止同一用户并发刷新产生多个新 token
+func TryLockRefresh(userID uint) bool {
 	key := fmt.Sprintf("refresh:%d", userID)
 	now := time.Now()
 	tokenRefreshMu.Lock()
@@ -34,6 +33,11 @@ func tryLockRefresh(userID uint) bool {
 	}
 	tokenRefreshLocks.Store(key, now.Add(10*time.Second))
 	return true
+}
+
+// ReleaseRefreshLock 立即释放指定用户的刷新锁
+func ReleaseRefreshLock(userID uint) {
+	tokenRefreshLocks.Delete(fmt.Sprintf("refresh:%d", userID))
 }
 
 // sweepExpiredRefreshLocks 清理已过期的刷新锁条目（避免 map 只增不减）
@@ -68,7 +72,7 @@ func JWTAuth() gin.HandlerFunc {
 		tokenString := parts[1]
 		j := util.NewJWT()
 		claims, err := j.ParseToken(tokenString)
-		
+
 		if err != nil {
 			if err == util.TokenExpired {
 				res.FailWithMessage(c, res.ErrorCodeTokenExpired, "token已过期，请重新登录")
@@ -76,6 +80,13 @@ func JWTAuth() gin.HandlerFunc {
 				return
 			}
 			res.FailWithMessage(c, res.ErrorCodeTokenInvalid, err.Error())
+			c.Abort()
+			return
+		}
+
+		// accessToken 才能访问业务接口
+		if claims.TokenType != util.TokenTypeAccess {
+			res.FailWithMessage(c, res.ErrorCodeTokenInvalid, "请使用 accessToken 访问业务接口")
 			c.Abort()
 			return
 		}
@@ -120,14 +131,21 @@ func JWTAuth() gin.HandlerFunc {
 		var oldToken string
 		var oldTokenExpiresAt time.Time
 		if claims.ExpiresAt != nil {
-			bufferTime := time.Duration(conf.GetConfig().JWT.BufferTime) * time.Hour
+			bufferTime := time.Duration(conf.GetConfig().JWT.BufferTime * float64(time.Hour))
 			if time.Until(claims.ExpiresAt.Time) < bufferTime {
 				// 使用锁防止并发刷新产生多个新 token
-				if tryLockRefresh(claims.UserID) {
-					newToken, err := j.RefreshToken(tokenString)
+				if TryLockRefresh(claims.UserID) {
+					// 在缓冲期内自动签发新的 accessToken，不旋转 refreshToken
+					newAccessClaims := j.CreateAccessClaims(util.CustomClaims{
+						UserID:          claims.UserID,
+						Username:        claims.Username,
+						RoleID:          currentUser.RoleID,
+						PasswordVersion: claims.PasswordVersion,
+					})
+					newAccessToken, err := j.CreateToken(newAccessClaims)
 					if err == nil {
-						c.Header("X-Refresh-Token", newToken)
-						global.Log.Infof("用户[%s]的token已自动刷新", claims.Username)
+						c.Header("X-Refresh-Token", newAccessToken)
+						global.Log.Infof("用户[%s]的accessToken已自动刷新", claims.Username)
 						oldToken = tokenString
 						oldTokenExpiresAt = claims.ExpiresAt.Time
 					}
@@ -148,7 +166,7 @@ func JWTAuth() gin.HandlerFunc {
 		// 响应完成后再将刷新前的旧token加入黑名单，防止重用攻击
 		if oldToken != "" {
 			tb := &TokenBlacklist{}
-			if err := tb.AddToBlacklist(oldToken, oldTokenExpiresAt); err != nil {
+			if err := tb.AddToBlacklistWithType(oldToken, util.TokenTypeAccess, claims.UserID, oldTokenExpiresAt); err != nil {
 				global.Log.Errorf("将旧token加入黑名单失败: %v", err)
 			}
 		}

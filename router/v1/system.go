@@ -21,8 +21,14 @@ func InitSystemRouter(rg *gin.RouterGroup) {
 		// 登录接口添加限流保护，防止暴力破解；验证码接口限流防止刷量
 		router.GET("/captcha", middleware.CaptchaRateLimit(), systemCaptchaApi.GetCaptcha)
 		router.POST("/login", middleware.LoginRateLimit(), systemApi.Login)
-		router.POST("/logout", systemApi.Logout)
 		router.POST("/refresh-token", middleware.LoginRateLimit(), systemApi.RefreshToken)
+
+		// 登出接口需要认证：未携带有效 token 时无法调用，防止被无限制地刷黑名单
+		authOnlyRouter := router.Use(
+			middleware.TokenBlacklistMiddleware(),
+			middleware.JWTAuth(),
+		)
+		authOnlyRouter.POST("/logout", systemApi.Logout)
 
 		// 需要认证的路由
 		// 注意：黑名单检查必须在 JWTAuth 之前——

@@ -1,10 +1,10 @@
 package core
 
 import (
+	"go-vue-admin/global"
 	"log"
 	"os"
 	"time"
-	"go-vue-admin/global"
 
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -67,7 +67,7 @@ func InitGormMysql() *gorm.DB {
 		DontSupportRenameColumn:   true,
 		SkipInitializeWithVersion: false,
 	}), &gorm.Config{
-		Logger:         logMode,
+		Logger: logMode,
 		NamingStrategy: schema.NamingStrategy{
 			SingularTable: true,
 		},
@@ -83,12 +83,11 @@ func InitGormMysql() *gorm.DB {
 		global.Log.Errorf("获取sqlDB失败: %v", err)
 		return nil
 	}
-	
+
 	sqlDB.SetMaxIdleConns(m.MaxIdleConns)
 	sqlDB.SetMaxOpenConns(m.MaxOpenConns)
-	// 添加连接最大生命周期配置，防止连接泄漏和超时问题
+	// 限制连接存活/空闲时间，防止连接泄漏和超时问题
 	sqlDB.SetConnMaxLifetime(time.Hour)
-	// 添加连接最大空闲时间
 	sqlDB.SetConnMaxIdleTime(10 * time.Minute)
 
 	return db

@@ -2,9 +2,9 @@ package v1
 
 import (
 	"errors"
-	"sync"
 	"go-vue-admin/global"
 	"go-vue-admin/models"
+	"sync"
 	"time"
 )
 

@@ -1,14 +1,14 @@
 package v1
 
 import (
-	"strings"
-	"time"
 	"go-vue-admin/global"
 	"go-vue-admin/middleware"
 	"go-vue-admin/models"
 	"go-vue-admin/models/constants"
 	"go-vue-admin/models/res"
 	"go-vue-admin/util"
+	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
@@ -21,7 +21,7 @@ type SystemUserApi struct{}
 // Login
 // @Tags 系统管理-认证
 // @Summary 用户登录
-// @Description 用户登录接口，需要验证码，返回JWT token
+// @Description 用户登录接口，需要验证码，返回双Token（短期accessToken + 长期refreshToken）
 // @Accept json
 // @Produce json
 // @Param data body models.SystemUserLoginReq true "登录参数（含验证码）"
@@ -51,7 +51,7 @@ func (a *SystemUserApi) Login(c *gin.Context) {
 // Logout
 // @Tags 系统管理-认证
 // @Summary 用户登出
-// @Description 用户登出，token将被加入黑名单
+// @Description 用户登出，accessToken 与 refreshToken 均被加入黑名单（refreshToken 经 X-Refresh-Token 头携带）
 // @Accept json
 // @Produce json
 // @Security BearerAuth
@@ -64,10 +64,10 @@ func (a *SystemUserApi) Logout(c *gin.Context) {
 // RefreshToken
 // @Tags 系统管理-认证
 // @Summary 刷新Token
-// @Description 使用当前token刷新，返回新的token和过期时间。刷新前会校验token有效性、黑名单、用户状态及密码版本。
+// @Description 使用 refreshToken 换取新的 accessToken/refreshToken。refreshToken 必须有效且未被注销。
 // @Accept json
 // @Produce json
-// @Param Authorization header string true "Bearer token"
+// @Param Authorization header string true "Bearer refreshToken"
 // @Success 200 {object} res.Response{data=models.SystemUserLoginRes} "刷新成功"
 // @Failure 401 {object} res.Response "token无效或已过期/已被注销/用户已禁用"
 // @Router /api/v1/system/refresh-token [post]
@@ -84,30 +84,36 @@ func (a *SystemUserApi) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	tokenString := parts[1]
+	refreshTokenString := parts[1]
 	j := util.NewJWT()
 
-	// 1. 解析旧token（签名必须有效；已过期的token允许在宽限期内刷新）
-	claims, err := j.ParseTokenIgnoreExpiry(tokenString)
+	// 1. 解析 refreshToken（签名必须有效；refreshToken 过期后不允许刷新，必须重新登录）
+	claims, err := j.ParseToken(refreshTokenString)
 	if err != nil {
-		res.FailWithMessage(c, res.ErrorCodeTokenInvalid, "token无效: "+err.Error())
-		return
-	}
-	if claims.ExpiresAt != nil && time.Since(claims.ExpiresAt.Time) > util.RefreshGracePeriod {
-		res.FailWithMessage(c, res.ErrorCodeTokenExpired, "token已过期超过刷新宽限期，请重新登录")
+		if err == util.TokenExpired {
+			res.FailWithMessage(c, res.ErrorCodeTokenExpired, "登录已过期，请重新登录")
+		} else {
+			res.FailWithMessage(c, res.ErrorCodeTokenInvalid, "token无效: "+err.Error())
+		}
 		return
 	}
 
-	// 2. 检查黑名单
+	// 2. 必须是 refreshToken 才能调用刷新接口
+	if claims.TokenType != util.TokenTypeRefresh {
+		res.FailWithMessage(c, res.ErrorCodeTokenInvalid, "请使用 refreshToken 调用刷新接口")
+		return
+	}
+
+	// 3. 检查黑名单
 	tb := &middleware.TokenBlacklist{}
-	if tb.IsBlacklisted(tokenString) {
+	if tb.IsBlacklisted(refreshTokenString) {
 		res.FailWithMessage(c, res.ErrorCodeTokenInvalid, "token已被注销")
 		return
 	}
 
-	// 3. 查询用户并校验状态、密码版本、锁定状态
+	// 4. 查询用户并校验状态、密码版本、锁定状态
 	var user models.SystemUser
-	if err := global.DB.Select("password_version", "status", "locked_until", "role_id").First(&user, claims.UserID).Error; err != nil {
+	if err := global.DB.Select("id", "username", "password_version", "status", "locked_until", "role_id").First(&user, claims.UserID).Error; err != nil {
 		res.FailWithMessage(c, res.ErrorCodeTokenInvalid, "用户不存在")
 		return
 	}
@@ -138,23 +144,47 @@ func (a *SystemUserApi) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	// 4. 刷新token
-	newToken, err := j.RefreshToken(tokenString)
+	// 5. 使用锁防止并发刷新产生多个新 token
+	if !middleware.TryLockRefresh(claims.UserID) {
+		res.FailWithMessage(c, res.ErrorCodeTooManyRequests, "刷新过于频繁，请稍后重试")
+		return
+	}
+	defer func() {
+		// 刷新完成后立即释放锁
+		middleware.ReleaseRefreshLock(claims.UserID)
+	}()
+
+	// 6. 将旧 refreshToken 加入黑名单，并签发新的 token 对
+	if claims.ExpiresAt != nil {
+		if err := tb.AddToBlacklistWithType(refreshTokenString, util.TokenTypeRefresh, claims.UserID, claims.ExpiresAt.Time); err != nil {
+			global.Log.Errorf("将旧refreshToken加入黑名单失败: %v", err)
+		}
+	}
+
+	baseClaims := util.CustomClaims{
+		UserID:          user.ID,
+		Username:        user.Username,
+		RoleID:          user.RoleID,
+		PasswordVersion: user.PasswordVersion,
+	}
+	accessClaims := j.CreateAccessClaims(baseClaims)
+	newAccessToken, err := j.CreateToken(accessClaims)
 	if err != nil {
-		res.FailWithMessage(c, res.ErrorCodeTokenInvalid, "token刷新失败: "+err.Error())
+		res.FailWithMessage(c, res.ErrorCodeInternalServer, "token生成失败: "+err.Error())
+		return
+	}
+	refreshClaims := j.CreateRefreshClaims(baseClaims)
+	newRefreshToken, err := j.CreateToken(refreshClaims)
+	if err != nil {
+		res.FailWithMessage(c, res.ErrorCodeInternalServer, "token生成失败: "+err.Error())
 		return
 	}
 
-	// 解析新token获取过期时间
-	claims, _ = j.ParseToken(newToken)
-	var expiresAt int64
-	if claims != nil && claims.ExpiresAt != nil {
-		expiresAt = claims.ExpiresAt.Unix()
-	}
-
 	res.Success(c, map[string]interface{}{
-		"token":     newToken,
-		"expiresAt": expiresAt,
+		"token":            newAccessToken,
+		"expiresAt":        accessClaims.ExpiresAt.Unix(),
+		"refreshToken":     newRefreshToken,
+		"refreshExpiresAt": refreshClaims.ExpiresAt.Unix(),
 	})
 }
 
@@ -238,7 +268,7 @@ func (a *SystemUserApi) GetAsyncRoutes(c *gin.Context) {
 func (a *SystemUserApi) GetUserList(c *gin.Context) {
 	page := util.StringToInt(c.DefaultQuery("page", "1"))
 	pageSize := util.StringToInt(c.DefaultQuery("pageSize", "10"))
-	
+
 	// 限制分页大小，防止性能问题
 	const maxPageSize = 100
 	if pageSize > maxPageSize {
@@ -250,7 +280,7 @@ func (a *SystemUserApi) GetUserList(c *gin.Context) {
 	if page < 1 {
 		page = 1
 	}
-	
+
 	keyword := c.Query("keyword")
 	status := c.Query("status")
 
@@ -333,9 +363,9 @@ func (a *SystemUserApi) UpdateUser(c *gin.Context) {
 	}
 
 	// 超级管理员保护：禁止禁用或降级最后一个超级管理员（与 DeleteUser 的保护一致）
-	if targetUser.Role.RoleCode == "admin" {
+	if targetUser.Role.RoleCode == constants.RoleCodeAdmin {
 		var adminRole models.SystemRole
-		if err := global.DB.Where("role_code = ?", "admin").First(&adminRole).Error; err == nil {
+		if err := global.DB.Where("role_code = ?", constants.RoleCodeAdmin).First(&adminRole).Error; err == nil {
 			var adminCount int64
 			global.DB.Model(&models.SystemUser{}).Where("role_id = ?", adminRole.ID).Count(&adminCount)
 			if adminCount <= 1 {
@@ -397,9 +427,9 @@ func (a *SystemUserApi) DeleteUser(c *gin.Context) {
 		res.Fail(c, res.ErrorCodeUserNotExist)
 		return
 	}
-	if targetUser.Role.RoleCode == "admin" {
+	if targetUser.Role.RoleCode == constants.RoleCodeAdmin {
 		var adminRole models.SystemRole
-		if err := global.DB.Where("role_code = ?", "admin").First(&adminRole).Error; err == nil {
+		if err := global.DB.Where("role_code = ?", constants.RoleCodeAdmin).First(&adminRole).Error; err == nil {
 			var adminCount int64
 			global.DB.Model(&models.SystemUser{}).Where("role_id = ?", adminRole.ID).Count(&adminCount)
 			if adminCount <= 1 {

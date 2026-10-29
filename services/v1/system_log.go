@@ -1,6 +1,8 @@
 package v1
 
 import (
+	"time"
+
 	"go-vue-admin/global"
 	"go-vue-admin/models"
 )
@@ -79,12 +81,20 @@ func (s *SystemLogService) DeleteLoginLog(id uint) error {
 	return global.DB.Delete(&models.LoginLog{}, id).Error
 }
 
-// ClearOperationLog 清空操作日志
-func (s *SystemLogService) ClearOperationLog() error {
-	return global.DB.Exec("TRUNCATE TABLE system_operation_log").Error
+// ClearOperationLog 按保留天数清理操作日志（days=0 时清理全部）
+func (s *SystemLogService) ClearOperationLog(days int) error {
+	if days <= 0 {
+		return global.DB.Where("1 = 1").Delete(&models.OperationLog{}).Error
+	}
+	cutoff := time.Now().AddDate(0, 0, -days).Format("2006-01-02 15:04:05")
+	return global.DB.Where("created_at < ?", cutoff).Delete(&models.OperationLog{}).Error
 }
 
-// ClearLoginLog 清空登录日志
-func (s *SystemLogService) ClearLoginLog() error {
-	return global.DB.Exec("TRUNCATE TABLE system_login_log").Error
+// ClearLoginLog 按保留天数清理登录日志（days=0 时清理全部）
+func (s *SystemLogService) ClearLoginLog(days int) error {
+	if days <= 0 {
+		return global.DB.Where("1 = 1").Delete(&models.LoginLog{}).Error
+	}
+	cutoff := time.Now().AddDate(0, 0, -days).Format("2006-01-02 15:04:05")
+	return global.DB.Where("created_at < ?", cutoff).Delete(&models.LoginLog{}).Error
 }
