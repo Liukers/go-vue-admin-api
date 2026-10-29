@@ -42,6 +42,11 @@ clean:
 test:
 	go test -race ./...
 
+# 安装 git hooks（pre-push 自动跑 vet/gofmt/test，每个 clone 只需执行一次）
+hooks:
+	git config core.hooksPath scripts/hooks
+	@echo "hooks 已启用：push 前将自动执行 go vet + gofmt 检查 + go test"
+
 # 下载依赖
 deps:
 	go mod tidy

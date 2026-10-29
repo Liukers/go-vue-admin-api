@@ -37,6 +37,7 @@ Go-Vue-Admin 的后端 API：基于 RBAC 的权限管理后台，双 Token（acc
 | `make reset-db` | 删全表重建（危险） |
 | `make reset-pwd` | 管理员密码重置为 admin123 |
 | `make test` | `go test -race ./...`（DB 相关测试用 sqlite 内存库，无需 MySQL） |
+| `make hooks` | 启用 git pre-push 钩子（每个 clone 执行一次，push 前自动跑 vet/gofmt/test） |
 | `make clean` / `make deps` | 清理 / tidy+download |
 
 `go run main.go` 的 flag：`-db`（迁移初始化）、`-reset-db`、`-reset-pwd`（重置管理员密码）、`-h`。
@@ -74,7 +75,7 @@ Go-Vue-Admin 的后端 API：基于 RBAC 的权限管理后台，双 Token（acc
 
 - `setting.yaml` 被 gitignore，模板是 `setting.example.yaml`；本地需复制后填写数据库与 JWT 密钥。
 - 表结构变更：改 `models/` tag 后执行 `make db`；username 唯一索引降级等"删索引"类迁移 GORM AutoMigrate 不会自动做，逻辑在 `flag/db.go:129 downgradeUsernameUniqueIndex`。
-- 无 CI：提交前自行跑 `make test`、`go build ./...`、`go vet ./...`、`gofmt -l .`（应无输出）。
+- 无远程 CI；已配本地 pre-push 钩子（`make hooks` 启用，脚本在 `scripts/hooks/pre-push`），push 前自动跑 vet/gofmt/test。commit 前如需全面自检：`make test`、`go build ./...`、`go vet ./...`、`gofmt -l .`（应无输出）。
 - 错误码与前端 `go-vue-admin-ui/src/utils/errorCode.ts` 有对齐约定：改 `models/res/err_code.go` 的错误码值/语义时需同步检查前端。
 - `make swagger` 需要 `swag` 命令（`make install-swag` 安装，或直接用 `~/go/bin/swag`）。
 - `gorm.io/driver/sqlite` 与 `github.com/DATA-DOG/go-sqlmock` 仅供测试使用；生产数据库是 MySQL，写 SQL 时注意方言差异（如 `INSERT IGNORE`）。

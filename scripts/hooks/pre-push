@@ -1,0 +1,19 @@
+#!/bin/sh
+# push 前自动执行质量检查（vet/gofmt/test），任一失败则阻止推送
+# 启用方式：make hooks（将 core.hooksPath 指向本目录，git 本地配置，不入库）
+
+cd "$(dirname "$0")/../.." || exit 1
+
+echo "[pre-push] go vet ./..."
+go vet ./... || exit 1
+
+UNFORMATTED=$(gofmt -l .)
+if [ -n "$UNFORMATTED" ]; then
+  echo "[pre-push] 存在未格式化文件："
+  echo "$UNFORMATTED"
+  echo "请先执行 gofmt -w ."
+  exit 1
+fi
+
+echo "[pre-push] go test ./..."
+go test ./... || exit 1
