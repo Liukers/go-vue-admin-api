@@ -149,6 +149,8 @@ func JWTAuth() gin.HandlerFunc {
 						oldToken = tokenString
 						oldTokenExpiresAt = claims.ExpiresAt.Time
 					}
+					// 签发后立即释放锁，避免持锁期间 refresh-token 端点误报 429
+					ReleaseRefreshLock(claims.UserID)
 				}
 			}
 		}
