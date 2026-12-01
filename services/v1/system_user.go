@@ -122,12 +122,118 @@ func (s *SystemUserService) UpdateUser(req *models.SystemUserUpdateReq) error {
 		return nil
 	}
 
-	return global.DB.Model(&user).Updates(updates).Error
+	if err := global.DB.Model(&user).Updates(updates).Error; err != nil {
+		return err
+	}
+	// 禁用或改密后其旧 token 已失效（禁用被 JWTAuth 拒绝、改密递增 password_version），
+	// 级联清理会话避免"幽灵在线"；启用不处理
+	if req.Status == constants.UserStatusDisabled || req.Password != "" {
+		cascadeDeleteSessions(req.ID)
+	}
+	return nil
 }
 
 // DeleteUser 删除用户
 func (s *SystemUserService) DeleteUser(id uint) error {
-	return global.DB.Delete(&models.SystemUser{}, id).Error
+	if err := global.DB.Delete(&models.SystemUser{}, id).Error; err != nil {
+		return err
+	}
+	// 软删后其 token 被 JWTAuth 拒绝，级联清理会话避免"幽灵在线"
+	cascadeDeleteSessions(id)
+	return nil
+}
+
+// UnlockUser 管理员解锁账户：清零连续失败计数与锁定截止时间
+// 先查存在性再更新：MySQL 的 RowsAffected 是"实际变更行数"，
+// 解锁一个本就未锁定的用户变更行数为 0，不能据此误判"用户不存在"（幂等成功）
+func (s *SystemUserService) UnlockUser(id uint) error {
+	var count int64
+	if err := global.DB.Model(&models.SystemUser{}).Where("id = ?", id).Count(&count).Error; err != nil {
+		return res.NewAppErrorWithErr(res.ErrorCodeDBError, res.GetErrorMsg(res.ErrorCodeDBError), err)
+	}
+	if count == 0 {
+		return res.NewAppErrorByCode(res.ErrorCodeUserNotExist)
+	}
+	return global.DB.Model(&models.SystemUser{}).Where("id = ?", id).Updates(map[string]interface{}{
+		"login_fail_count": 0,
+		"locked_until":     nil,
+	}).Error
+}
+
+// BatchDeleteUsers 批量软删用户（全部校验通过才执行，任一校验失败整体不删）
+// operatorID 为当前操作人：禁止删除内置 admin（id=1）、禁止删除自己、禁止删除超级管理员角色用户
+func (s *SystemUserService) BatchDeleteUsers(ids []uint, operatorID uint) error {
+	var users []models.SystemUser
+	if err := global.DB.Preload("Role").Where("id IN ?", ids).Find(&users).Error; err != nil {
+		return res.NewAppErrorWithErr(res.ErrorCodeDBError, res.GetErrorMsg(res.ErrorCodeDBError), err)
+	}
+	if len(users) != len(uniqueUint(ids)) {
+		return res.NewAppErrorByCode(res.ErrorCodeUserNotExist)
+	}
+	for _, u := range users {
+		if u.ID == 1 {
+			return res.NewAppError(res.ErrorCodeBusinessError, "不能删除内置管理员账号")
+		}
+		if u.ID == operatorID {
+			return res.NewAppError(res.ErrorCodeBusinessError, "不能删除当前登录用户")
+		}
+		if u.Role.RoleCode == constants.RoleCodeAdmin {
+			return res.NewAppError(res.ErrorCodeBusinessError, "不能删除超级管理员用户")
+		}
+	}
+	// 软删除走 GORM Delete（写 deleted_at）；会话清理与用户删除放同一事务：
+	// 批量删除是整体成败语义，会话残留虽无害，但同事务保证"用户已删、会话必清"的一致性
+	return global.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Delete(&models.SystemUser{}, ids).Error; err != nil {
+			return err
+		}
+		return tx.Where("user_id IN ?", ids).Delete(&models.SystemLoginSession{}).Error
+	})
+}
+
+// BatchUpdateUserStatus 批量启用/禁用用户（全部校验通过才执行）
+// 禁用场景下禁止操作内置 admin（id=1）与自己；启用场景无此限制
+func (s *SystemUserService) BatchUpdateUserStatus(ids []uint, status uint, operatorID uint) error {
+	var users []models.SystemUser
+	if err := global.DB.Where("id IN ?", ids).Find(&users).Error; err != nil {
+		return res.NewAppErrorWithErr(res.ErrorCodeDBError, res.GetErrorMsg(res.ErrorCodeDBError), err)
+	}
+	if len(users) != len(uniqueUint(ids)) {
+		return res.NewAppErrorByCode(res.ErrorCodeUserNotExist)
+	}
+	if status == constants.UserStatusDisabled {
+		for _, u := range users {
+			if u.ID == 1 {
+				return res.NewAppError(res.ErrorCodeBusinessError, "不能禁用内置管理员账号")
+			}
+			if u.ID == operatorID {
+				return res.NewAppError(res.ErrorCodeBusinessError, "不能禁用当前登录用户")
+			}
+		}
+	}
+	if err := global.DB.Transaction(func(tx *gorm.DB) error {
+		return tx.Model(&models.SystemUser{}).Where("id IN ?", ids).Update("status", status).Error
+	}); err != nil {
+		return err
+	}
+	// 禁用后其 token 被 JWTAuth 拒绝，级联清理会话避免"幽灵在线"；启用不处理
+	if status == constants.UserStatusDisabled {
+		cascadeDeleteSessions(ids...)
+	}
+	return nil
+}
+
+// uniqueUint 去重（批量请求的 ids 可能重复，存在性校验按去重后的数量比对）
+func uniqueUint(ids []uint) []uint {
+	seen := make(map[uint]bool, len(ids))
+	out := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // GetUserList 获取用户列表
@@ -228,10 +334,16 @@ func (s *SystemUserService) Login(req *models.SystemUserLoginReq, clientIP, user
 	}
 
 	refreshClaims := j.CreateRefreshClaims(baseClaims)
+	// 会话 jti：标识本次登录会话，用于在线用户展示与强制下线（写入 refreshToken 的 jti claim）
+	refreshClaims.RegisteredClaims.ID = util.GenerateUUID()
 	refreshToken, err := j.CreateToken(refreshClaims)
 	if err != nil {
 		return nil, res.NewAppErrorWithErr(res.ErrorCodeInternalServer, res.GetErrorMsg(res.ErrorCodeInternalServer), err)
 	}
+
+	// 写入登录会话记录（best-effort，失败不影响登录）
+	sessionSvc := &SystemOnlineService{}
+	sessionSvc.CreateSession(refreshClaims.RegisteredClaims.ID, user.ID, user.Username, clientIP, userAgent, refreshClaims.ExpiresAt.Time)
 
 	now := time.Now().Format("2006-01-02 15:04:05")
 	if err := global.DB.Model(&user).Updates(map[string]interface{}{
@@ -276,12 +388,23 @@ func (s *SystemUserService) getUserPerms(user *models.SystemUser) []string {
 
 // handleLoginFailure 处理登录失败，原子化增加失败计数并可能锁定账户
 func (s *SystemUserService) handleLoginFailure(userID uint, username string) {
+	// 阈值与锁定时长读参数配置（sys.login.maxRetry / sys.login.lockMinutes），
+	// 在请求时取值（改配置即时生效），非法/越界值由 GetIntConfigClamped 按规则表回退默认
+	cfg := &SystemConfigService{}
+	maxRetry := cfg.GetIntConfigClamped(constants.ConfigKeyLoginMaxRetry, 5,
+		constants.BuiltinConfigValueRules[constants.ConfigKeyLoginMaxRetry].Min,
+		constants.BuiltinConfigValueRules[constants.ConfigKeyLoginMaxRetry].Max)
+	lockMinutes := cfg.GetIntConfigClamped(constants.ConfigKeyLoginLockMinutes, 30,
+		constants.BuiltinConfigValueRules[constants.ConfigKeyLoginLockMinutes].Min,
+		constants.BuiltinConfigValueRules[constants.ConfigKeyLoginLockMinutes].Max)
+
 	// 使用单次 UPDATE 同时完成：失败计数+1、达到阈值时设置锁定时间。
-	// 数据库行锁保证并发下不会重复判定阈值，避免竞态条件。
-	lockedUntil := models.LocalTime(time.Now().Add(30 * time.Minute))
+	// 数据库行锁保证并发下不会重复判定阈值，避免竞态条件；
+	// 阈值/锁定时长作为参数拼入，保持原子性（不退化为先读后写）
+	lockedUntil := models.LocalTime(time.Now().Add(time.Duration(lockMinutes) * time.Minute))
 	result := global.DB.Model(&models.SystemUser{}).Where("id = ?", userID).Updates(map[string]interface{}{
 		"login_fail_count": gorm.Expr("login_fail_count + ?", 1),
-		"locked_until":     gorm.Expr("CASE WHEN login_fail_count + 1 >= ? THEN ? ELSE locked_until END", 5, lockedUntil),
+		"locked_until":     gorm.Expr("CASE WHEN login_fail_count + 1 >= ? THEN ? ELSE locked_until END", maxRetry, lockedUntil),
 	})
 	if result.Error != nil {
 		global.Log.Errorf("更新登录失败计数/锁定状态失败: %v", result.Error)
@@ -295,7 +418,7 @@ func (s *SystemUserService) handleLoginFailure(userID uint, username string) {
 		return
 	}
 	if updatedUser.LockedUntil != nil && time.Time(*updatedUser.LockedUntil).After(time.Now()) {
-		global.Log.Warnf("用户[%s]连续登录失败%d次，账户已锁定至%s", username, updatedUser.LoginFailCount, updatedUser.LockedUntil)
+		global.Log.Warnf("用户[%s]连续登录失败%d次（阈值%d），账户已锁定至%s", username, updatedUser.LoginFailCount, maxRetry, updatedUser.LockedUntil)
 	}
 }
 
@@ -649,8 +772,13 @@ func (s *SystemUserService) UpdateCurrentUserPassword(userID uint, oldPassword, 
 	}
 
 	// 更新密码并递增密码版本号（使旧 Token 失效）
-	return global.DB.Model(&user).Updates(map[string]interface{}{
+	if err := global.DB.Model(&user).Updates(map[string]interface{}{
 		"password":         util.BcryptHash(newPassword),
 		"password_version": gorm.Expr("password_version + ?", 1),
-	}).Error
+	}).Error; err != nil {
+		return err
+	}
+	// 旧 token 已全部失效，级联清理会话避免"幽灵在线"
+	cascadeDeleteSessions(userID)
+	return nil
 }

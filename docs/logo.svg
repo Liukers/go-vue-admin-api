@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Go-Vue-Admin Logo</title>
+  <desc id="desc">A geometric blue G surrounding a green V</desc>
+  <path d="M770 257A370 370 0 1 0 858 638V550H698" stroke="#00ADD8" stroke-width="124" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M270 350H392L512 594L632 350H754L568 730Q512 806 456 730L270 350Z" fill="#42B883"/>
+</svg>

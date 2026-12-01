@@ -1,10 +1,35 @@
-# Go-Vue-Admin API
-
-基于 Go (Gin) 的轻量级 RBAC 后台管理 API 服务
+<div align="center">
+  <img src="docs/logo.svg" width="120" alt="Go-Vue-Admin Logo" />
+  <h1>Go-Vue-Admin API</h1>
+  <p>基于 Go (Gin) 的轻量级 RBAC 后台管理 API 服务</p>
+  <p>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
+    <img src="https://img.shields.io/badge/release-v2.2.0-blue" alt="Release" />
+    <img src="https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white" alt="Go" />
+    <img src="https://img.shields.io/badge/Gin-1.12-00897B" alt="Gin" />
+  </p>
+</div>
 
 ## 📋 项目介绍
 
-这是一个纯后端 API 服务，提供完整的 RBAC（基于角色的访问控制）权限管理功能，包括用户管理、角色管理、菜单管理等基础模块。
+这是一个纯后端 API 服务，内置双 Token（access/refresh）无感刷新认证与账户安全体系（验证码、登录锁定、Token 黑名单、审计日志），提供 RBAC 权限管理（用户/角色/菜单/按钮级）及数据字典、参数配置、在线用户、文件上传、服务监控等运营支撑模块。单二进制 + MySQL 即可运行，无 Redis 等中间件依赖（单实例设计，多实例部署需将验证码/限流/进程内缓存迁移至 Redis）。
+
+### 系统截图
+
+| 用户管理                                  | 数据字典                               |
+| ----------------------------------------- | -------------------------------------- |
+| ![用户管理](docs/screenshots/user.png)    | ![数据字典](docs/screenshots/dict.png) |
+| **服务监控**                              | **首页**                               |
+| ![服务监控](docs/screenshots/monitor.png) | ![首页](docs/screenshots/welcome.png)  |
+
+### 架构
+
+```mermaid
+flowchart LR
+    UI["go-vue-admin-ui<br/>Vue 3 + Element Plus"] -->|"/api · JWT 双 Token 无感刷新"| API["go-vue-admin-api<br/>Gin + JWT + Casbin RBAC"]
+    API -->|"GORM"| DB[("MySQL 8")]
+    API --> FS["./uploads<br/>文件存储"]
+```
 
 ### 功能特性
 
@@ -21,8 +46,8 @@
 - ✅ 登录日志审计（支持开关控制）
 - ✅ Casbin RBAC 权限控制（API + 按钮级别）
 - ✅ 系统设置管理
-- ✅ 登录验证码（纯 Go 生成，内存存储，5 分钟 TTL）
-- ✅ 账户锁定（连续 5 次失败锁定 30 分钟）
+- ✅ 登录验证码（纯 Go 生成，内存存储，位数/有效期可配置，默认 4 位 5 分钟）
+- ✅ 账户锁定（默认连续 5 次失败锁定 30 分钟，阈值/时长可配置）
 - ✅ 自定义参数校验（phone / password / status 标签）
 - ✅ 日志按日轮转（自动切割，防止单文件过大）
 - ✅ 统一错误码体系（1000~6999 分段语义化）
@@ -30,10 +55,18 @@
 - ✅ 优雅停机（SIGINT/SIGTERM，在途请求最多 10 秒完成，日志队列排空后退出）
 - ✅ 健康检查端点（`/healthz`，供容器/负载均衡探活）
 - ✅ 配置热更新（fsnotify 监听 + 原子替换，读取无数据竞争）
-- ✅ 日志保留期自动清理（默认 30 天）
+- ✅ 日志保留期自动清理（默认 30 天，可配置）
 - ✅ 操作日志异步写入 + 字段级脱敏（密码等敏感字段不落盘）
 - ✅ 参数校验友好中文提示
 - ✅ 系统设置内存缓存（更新后主动失效）
+- ✅ 在线用户与强制下线（会话管理，踢人即时生效、多端同时下线）
+- ✅ 账户解锁（管理员一键清零登录失败锁定）
+- ✅ 批量操作（用户批量删除/启停用、日志批量删除）
+- ✅ 文件上传（头像等图片，类型/大小白名单可配置，危险扩展名硬性拦截）
+- ✅ 通用参数配置（11 个内置运营参数 + 值校验规则 + 系统设置可视化表单）
+- ✅ 数据字典（5 个内置字典 + 自定义字典示范 + 运行时字典查询，供前端 useDict）
+- ✅ 服务监控（CPU/内存/多磁盘/Go 运行时/DB 连接池/负载/网络/进程，单项采集失败自动降级）
+- ✅ 示例业务模块（文章管理完整 CRUD，二次开发参考实现）
 - ✅ 单元测试覆盖核心链路（`make test`，基于 sqlite 内存库，无需 MySQL）
 
 ## 🏗️ 技术栈
@@ -41,16 +74,17 @@
 - **语言**: Go 1.25+
 - **框架**: Gin
 - **ORM**: GORM
-- **数据库**: MySQL 5.7+
+- **数据库**: MySQL 8.0+
 - **文档**: Swagger
 - **认证**: JWT v5（双 Token）
 - **鉴权**: Casbin
 - **配置**: Viper（热更新）
 - **日志**: logrus
+- **监控**: gopsutil（CPU/内存/磁盘/网络/进程采集）
 
 ## 📁 项目结构
 
-项目采用清晰的分层架构，职责分离：
+项目采用清晰的分层架构，职责分离（目录树仅列关键文件）：
 
 ```
 .
@@ -58,14 +92,30 @@
 │   ├── system_user.go   # 用户管理接口
 │   ├── system_role.go   # 角色/菜单管理接口
 │   ├── system_log.go    # 日志管理接口
-│   ├── system_setting.go# 系统设置接口
+│   ├── system_setting.go# 系统设置接口（兼容层）
+│   ├── system_online.go # 在线用户/强制下线接口
+│   ├── system_upload.go # 文件上传接口
+│   ├── system_config.go # 参数配置接口
+│   ├── system_dict.go   # 数据字典接口
+│   ├── system_monitor.go# 服务监控接口
+│   ├── demo_article.go  # 示例模块-文章接口（二开参考）
 │   └── system_captcha.go# 验证码接口
 ├── services/v1/         # 业务逻辑层（核心业务）
+│   ├── system_user.go   # 用户/认证业务（登录、双Token签发、锁定）
+│   ├── system_config.go # 参数配置（内存缓存 + 内置键迁移）
+│   ├── system_dict.go   # 数据字典（缓存 + 内置字典种子）
+│   ├── system_online.go # 在线用户会话
+│   └── demo_article.go  # 示例模块业务（二开参考）等
 ├── models/              # 数据模型层（结构体定义）
 │   ├── menu_seed.go     # 默认菜单/按钮种子定义（唯一数据源）
-│   ├── constants/       # 状态常量
+│   ├── system_config.go # 参数配置模型
+│   ├── system_dict.go   # 数据字典模型
+│   ├── system_login_session.go # 登录会话模型（在线用户）
+│   ├── demo_article.go  # 示例模块模型（二开参考）
+│   ├── system_user.go   # 用户/角色/菜单等模型（system_xxx.go 等）
+│   ├── constants/       # 状态常量 + 配置值校验规则（config_rules.go）
 │   └── res/             # 统一响应与错误码
-├── router/v1/           # 路由层
+├── router/v1/           # 路由层（system.go + demo.go 示例模块）
 ├── middleware/          # 中间件
 │   ├── jwt_auth.go      # JWT认证（自动刷新、禁用/改密失效）
 │   ├── token_blacklist.go # Token黑名单
@@ -79,16 +129,24 @@
 │   ├── ensure_menus.go  # 默认菜单数据幂等迁移
 │   ├── captcha.go       # 验证码生成与校验（内存 TTL 存储）
 │   ├── jwt.go           # JWT 签发/解析/刷新（accessToken/refreshToken 双 Token）
-│   └── role_cache.go    # 角色名缓存（用于操作日志展示，角色变更后自动失效）
+│   ├── bcrypt.go        # 密码哈希
+│   └── role_cache.go    # 角色名缓存（用于操作日志展示，角色变更后自动失效）等
 ├── global/              # 全局变量
 ├── conf/                # 配置加载（热更新原子替换，见 conf.GetConfig()）
 ├── core/                # 核心初始化
+│   ├── conf.go          # 配置加载
+│   ├── gorm.go          # 数据库连接
 │   ├── security.go      # 启动安全检查（弱密钥/弱密码检测）
 │   ├── casbin.go        # Casbin初始化（含数据迁移、策略重建）
 │   ├── validator.go     # 自定义 Gin 校验器（phone / password / status）
 │   └── logrus.go        # 日志按日轮转 + 保留期清理
 ├── flag/                # 命令行工具
 ├── AGENTS.md            # AI 编码代理与新开发者的架构/约定入口手册
+├── Dockerfile           # API 镜像多阶段构建
+├── docker-compose.yml   # 全栈编排（MySQL + API + UI）
+├── docker-entrypoint.sh # 容器入口（渲染配置 → 迁移 → 启动）
+├── setting.docker.yaml  # 容器配置模板（envsubst 占位符）
+├── .env.example         # Docker 部署环境变量模板
 ├── setting.example.yaml # 配置模板（复制为 setting.yaml 后使用）
 ├── setting.yaml         # 本地配置（含敏感信息，已被 .gitignore 忽略，请勿提交）
 ├── Makefile             # 快捷命令
@@ -155,26 +213,84 @@ swag init -g main.go -o ./docs
 
 ### API 接口分类
 
-| 分类 | 接口路径                | 说明         |
-| ---- | ----------------------- | ------------ |
-| 认证 | `/api/v1/system/login`  | 用户登录（需验证码），返回 accessToken + refreshToken |
-| 认证 | `/api/v1/system/logout` | 用户登出，同时拉黑 accessToken 与 refreshToken |
-| 认证 | `/api/v1/system/captcha` | 获取验证码图片 |
-| 认证 | `/api/v1/system/refresh-token` | 使用 refreshToken 换取新的双 Token |
-| 用户 | `/api/v1/system/user/*` | 用户管理     |
-| 角色 | `/api/v1/system/role/*` | 角色管理     |
-| 菜单 | `/api/v1/system/menu/*` | 菜单管理     |
-| 路由 | `/api/v1/system/routes` | 获取动态路由 |
-| 操作日志 | `/api/v1/system/log/operation/*` | 操作日志管理 |
-| 登录日志 | `/api/v1/system/log/login/*` | 登录日志管理 |
-| 系统设置 | `/api/v1/system/settings` | 日志开关控制 |
+| 分类     | 接口路径                                             | 说明                                                  |
+| -------- | ---------------------------------------------------- | ----------------------------------------------------- |
+| 认证     | `/api/v1/system/login`                               | 用户登录（需验证码），返回 accessToken + refreshToken |
+| 认证     | `/api/v1/system/logout`                              | 用户登出，同时拉黑 accessToken 与 refreshToken        |
+| 认证     | `/api/v1/system/captcha`                             | 获取验证码图片                                        |
+| 认证     | `/api/v1/system/refresh-token`                       | 使用 refreshToken 换取新的双 Token                    |
+| 用户     | `/api/v1/system/users/*`                             | 用户管理                                              |
+| 用户     | `/api/v1/system/users/:id/unlock`                    | 解锁账户（清零登录失败锁定）                          |
+| 用户     | `/api/v1/system/users/batch`、`/users/batch-status`  | 批量删除 / 批量启停用                                 |
+| 在线用户 | `/api/v1/system/online-users`                        | 在线会话列表、强制下线（DELETE /:id）                 |
+| 角色     | `/api/v1/system/roles/*`                             | 角色管理                                              |
+| 菜单     | `/api/v1/system/menus/*`                             | 菜单管理                                              |
+| 路由     | `/api/v1/system/routes`                              | 获取动态路由                                          |
+| 上传     | `/api/v1/system/upload`                              | 图片上传（头像等，返回可访问 URL）                    |
+| 操作日志 | `/api/v1/system/operation-logs/*`                    | 操作日志管理（含批量删除）                            |
+| 登录日志 | `/api/v1/system/login-logs/*`                        | 登录日志管理（含批量删除）                            |
+| 系统设置 | `/api/v1/system/settings`                            | 日志开关控制（兼容层，底层为参数配置）                |
+| 参数配置 | `/api/v1/system/configs`                             | 配置 CRUD（系统设置-高级键值 Tab）                    |
+| 参数配置 | `/api/v1/system/configs/key/:key`、`/configs/values` | 运行时读/写配置（设置表单与前端任意页面）             |
+| 数据字典 | `/api/v1/system/dict-types`、`/dict-data`            | 字典类型与数据项管理                                  |
+| 数据字典 | `/api/v1/system/dicts/:type`                         | 运行时字典查询（认证即可，供 useDict）                |
+| 服务监控 | `/api/v1/system/monitor/server`                      | 系统资源/Go 运行时/DB 连接池/负载/网络/磁盘挂载点     |
+| 示例模块 | `/api/v1/demo/articles`                              | 文章管理 CRUD（二次开发参考实现）                     |
+
+## 🐳 Docker 一键部署（推荐）
+
+一条命令拉起全栈（MySQL + API + UI），无需本地安装 Go/Node/MySQL。
+
+**前提**：
+
+1. 两个仓库**并列 clone**（compose 的 UI 构建上下文是 `../go-vue-admin-ui`）：
+
+   ```bash
+   git clone https://github.com/Liukers/go-vue-admin-api.git
+   git clone https://github.com/Liukers/go-vue-admin-ui.git
+   ```
+
+2. 已安装 Docker 与 Docker Compose
+
+**部署步骤**：
+
+```bash
+cd go-vue-admin-api
+
+# 1. 准备环境变量并修改密钥（JWT_SIGNING_KEY 必须改！）
+cp .env.example .env
+# 生成强随机密钥：openssl rand -base64 48
+vim .env
+
+# 2. 构建并启动（首次构建较慢，Go 模块走 goproxy.cn、npm 走 npmmirror）
+docker compose up -d
+
+# 3. 访问
+# 前端: http://localhost:8088 （默认账号 admin / admin123）
+# API:  http://localhost:8080 （Swagger: /swagger/index.html）
+```
+
+**常用命令**：
+
+```bash
+docker compose logs -f api   # 查看 API 日志（mysql/ui 同理）
+docker compose stop          # 停止（数据保留）
+docker compose up -d         # 再次启动
+docker compose down -v       # 停止并删除数据卷（重置全部数据，谨慎！）
+```
+
+**数据持久化**：三个命名卷——`mysql-data`（数据库）、`uploads-data`（用户上传文件，对应容器内 `/app/uploads`）、`logs-data`（应用日志）。配置注入方式：容器启动时 entrypoint 用 `.env` 注入的环境变量渲染 `setting.docker.yaml` 生成 `setting.yaml`（模板见仓库根，无需手工维护容器内配置）；每次启动自动执行幂等迁移（`-db`）。
+
+> UI 容器 nginx 将 `/api/` 与 `/uploads/` 反代到 `api:8080`，浏览器视角为同源请求，无需配置 CORS 白名单。
 
 ## 🚀 快速开始
+
+> 以下为**本地开发**方式（源码运行）；容器化部署请用上方的 Docker 一键部署。
 
 ### 环境要求
 
 - Go 1.25+
-- MySQL 5.7+
+- MySQL 8.0+（5.7 语法兼容但未实测，推荐使用 8.0）
 
 ### 1. 克隆项目
 
@@ -201,6 +317,8 @@ cp setting.example.yaml setting.yaml
 
 然后修改配置文件 `setting.yaml`：
 
+> **以下为需重点修改的配置节选，完整配置以 `setting.example.yaml` 为准**（还含 db-type、casbin-config、zap 日志等必需段，请勿用本节选整体替换 setting.yaml，否则启动会因缺少必需配置而失败）：
+
 ```yaml
 system:
   addr: 8080 # 服务端口
@@ -220,7 +338,7 @@ mysql:
 
 jwt:
   signing-key: your-secret-key # JWT签名密钥（生产环境必须修改）
-  access-token-expires-time: 2  # accessToken 过期时间（小时，支持小数如 0.02=72秒），用于访问业务接口
+  access-token-expires-time: 2 # accessToken 过期时间（小时，支持小数如 0.02=72秒），用于访问业务接口
   refresh-token-expires-time: 168 # refreshToken 过期时间（小时），用于换取新的 accessToken，建议 7 天以上
   # expires-time: 24 # 兼容旧配置：当 access-token-expires-time 未配置时生效
   buffer-time: 1 # 自动刷新缓冲时间（小时，支持小数）：accessToken 过期前多久触发无感刷新
@@ -266,7 +384,7 @@ go build -o go-vue-admin-api
 
 服务默认运行在 `http://localhost:8080`
 
-> **注意**：首次启动若看到 `You trusted all proxies` 警告是正常的，生产环境（`mode: release`）会自动配置安全代理。
+> **注意**：开发/生产模式的代理信任策略已在代码中区分配置（`system.trust-proxy`），无需手动处理。
 
 ### 5. 访问 Swagger 文档
 
@@ -285,8 +403,8 @@ go build -o go-vue-admin-api
 
 我们提供了配套的 Vue3 管理界面：
 
-| 仓库 | GitHub | Gitee |
-|------|--------|-------|
+| 仓库                | GitHub                                               | Gitee                                              |
+| ------------------- | ---------------------------------------------------- | -------------------------------------------------- |
 | **go-vue-admin-ui** | [GitHub](https://github.com/Liukers/go-vue-admin-ui) | [Gitee](https://gitee.com/liukers/go-vue-admin-ui) |
 
 **快速启动完整项目**：
@@ -321,6 +439,7 @@ http://localhost:8080/swagger/index.html
 ```
 
 **支持的客户端**：
+
 - Vue/React/Angular 等前端框架
 - 移动端 App（iOS/Android）
 - 小程序（微信/支付宝等）
@@ -342,6 +461,7 @@ http://localhost:8080/swagger/index.html
 **1. 创建数据模型** (`models/`)
 
 参考 `models/system_user.go`：
+
 - 定义结构体，添加 `gorm` 标签
 - 实现 `TableName()` 方法
 - 定义请求/响应 DTO
@@ -349,6 +469,7 @@ http://localhost:8080/swagger/index.html
 **2. 创建 Service 层** (`services/v1/`)
 
 参考 `services/v1/system_user.go`：
+
 - 实现业务逻辑
 - 使用 `global.DB` 操作数据库
 - 返回业务错误或数据
@@ -356,6 +477,7 @@ http://localhost:8080/swagger/index.html
 **3. 创建 API 接口层** (`api/v1/`)
 
 参考 `api/v1/system_user.go`：
+
 - 接收 HTTP 请求
 - 参数校验、绑定
 - 调用 Service 层
@@ -364,6 +486,7 @@ http://localhost:8080/swagger/index.html
 **4. 注册路由** (`router/v1/`)
 
 参考 `router/v1/system.go`：
+
 - 创建路由组
 - 使用 `middleware.JWTAuth()` 保护需要认证的路由
 - 注册到入口 `router/v1/enter.go`
@@ -384,14 +507,7 @@ make test   # 等价于 go test -race ./...
 
 测试基于 **sqlite 内存数据库**，运行测试无需 MySQL；涉及全局依赖（`global.DB`/`global.Log`）的测试会在用例内自行替换为内存实例。
 
-当前覆盖的核心链路：
-
-- JWT 双 Token 签发/解析（过期、错误密钥、token 类型混用拒绝）
-- Token 黑名单（加入/命中/幂等/过期清理/踢人下线）
-- 登录失败计数与锁定阈值
-- 用户软删除后重建同名用户（唯一索引降级回归）
-- 统一响应与错误码（`GetErrorMsg`/`AppError`/`res.Error` 不透传原始错误）
-- 自定义参数校验（phone / password / status）
+覆盖认证/双Token/黑名单/登录锁定/参数配置/数据字典/在线用户会话/批量操作/上传校验/服务监控/限流/菜单与字典种子迁移/示例模块/路由冲突冒烟等核心链路（详见各 `*_test.go`）。
 
 ### AGENTS.md
 
@@ -403,10 +519,10 @@ make test   # 等价于 go test -race ./...
 
 本项目采用 **accessToken + refreshToken** 双 Token 机制，兼顾安全性与长周期免登录体验：
 
-| Token 类型 | 有效期（默认） | 用途 | 失效场景 |
-|------------|----------------|------|----------|
-| **accessToken** | 2 小时 | 访问业务接口 | 过期、登出、改密、被禁用/锁定 |
-| **refreshToken** | 7 天 | 换取新的 accessToken | 过期、登出、改密、被禁用/锁定 |
+| Token 类型       | 有效期（默认） | 用途                 | 失效场景                      |
+| ---------------- | -------------- | -------------------- | ----------------------------- |
+| **accessToken**  | 2 小时         | 访问业务接口         | 过期、登出、改密、被禁用/锁定 |
+| **refreshToken** | 7 天           | 换取新的 accessToken | 过期、登出、改密、被禁用/锁定 |
 
 #### 登录响应示例
 
@@ -454,7 +570,7 @@ Authorization: Bearer {refreshToken}
 
 #### 登出
 
-登出接口需要同时携带 accessToken 和 refreshToken（refreshToken 通过 `X-Refresh-Token` header 传递），后端会同时将两个 Token 加入黑名单：
+登出接口应同时携带 accessToken 和 refreshToken（refreshToken 通过 `X-Refresh-Token` header 传递；refreshToken 缺失时仅拉黑 accessToken，refreshToken 在过期前仍有效），后端会将两个 Token 加入黑名单：
 
 ```
 Authorization: Bearer {accessToken}
@@ -487,8 +603,8 @@ X-Refresh-Token: {refreshToken}
 
 支持动态开关控制：
 
-| 设置项 | 说明 | 影响 |
-|--------|------|------|
+| 设置项       | 说明              | 影响                   |
+| ------------ | ----------------- | ---------------------- |
 | 操作日志记录 | 开启/关闭操作日志 | 控制日志记录和菜单显示 |
 | 登录日志记录 | 开启/关闭登录日志 | 控制日志记录和菜单显示 |
 
@@ -519,6 +635,14 @@ make reset-pwd
 
 # 运行单元测试（sqlite 内存库，无需 MySQL）
 make test
+
+# 启用 git pre-push 钩子（每个 clone 执行一次，push 前自动 vet/gofmt/test）
+make hooks
+
+# 安装 swag 工具 / 清理编译产物 / 下载依赖
+make install-swag
+make clean
+make deps
 
 # 查看所有命令
 make help
@@ -557,7 +681,7 @@ go build -o go-vue-admin-api
    ```yaml
    jwt:
      signing-key: your-strong-secret-key-here # 生产环境必须使用强密钥（可用 openssl rand -base64 48 生成）
-     access-token-expires-time: 2   # accessToken 过期时间（小时，支持小数如 0.02=72秒，便于测试无感刷新）
+     access-token-expires-time: 2 # accessToken 过期时间（小时，支持小数如 0.02=72秒，便于测试无感刷新）
      refresh-token-expires-time: 168 # refreshToken 过期时间（小时），即 7 天免登录
      buffer-time: 1 # accessToken 过期前 1 小时自动无感刷新
    ```
@@ -583,14 +707,24 @@ go build -o go-vue-admin-api
      password: "your-strong-password"
    ```
 
-4. **切换运行模式**
+4. **持久化上传目录**
+
+   `./uploads` 保存用户上传的文件（头像等），通过 `/uploads` 静态路径公开访问。容器/服务器部署需挂载持久卷并纳入备份，否则重建容器后文件丢失：
+
+   ```yaml
+   # docker 示例
+   volumes:
+     - ./uploads:/app/uploads
+   ```
+
+5. **切换运行模式**
 
    ```yaml
    system:
      mode: release # 改为 release 模式
    ```
 
-5. **配置 CORS 白名单**
+6. **配置 CORS 白名单**
    ```yaml
    cors:
      mode: strict-whitelist
@@ -625,13 +759,16 @@ cp go-vue-admin-api setting.yaml /opt/go-admin/
 ```
 
 > **注意**：近期更新涉及以下表结构变更，`go run main.go -db` 会自动完成迁移（幂等）：
+>
 > - `system_user` 表新增 `deleted_at` 软删除字段
 > - `system_user` 表的 `username` 唯一索引改为普通索引（避免软删除后唯一冲突）
 > - `token_blacklist` 表新增 `token_type` 和 `user_id` 字段
+> - 新增 5 张表：`system_login_session`（登录会话）、`system_config`（参数配置）、`system_dict_type`/`system_dict_data`（数据字典）、`demo_article`（示例文章），由 `-db` 或启动时自动幂等建表并种入内置数据，无需手工干预
 >
 > 若选择手动升级，也可执行（唯一索引名以实际为准，可用 `SHOW INDEX FROM system_user` 查看，GORM 默认命名为 `uk_system_user_username`）：
+>
 > ```sql
-> ALTER TABLE system_user ADD COLUMN deleted_at DATETIME(3) NULL;
+> ALTER TABLE system_user ADD COLUMN deleted_at DATETIME NULL;
 > ALTER TABLE system_user DROP INDEX uk_system_user_username;
 > ALTER TABLE system_user ADD INDEX idx_system_user_username (username);
 > ALTER TABLE token_blacklist ADD COLUMN token_type VARCHAR(32) NOT NULL DEFAULT 'access' COMMENT 'Token类型: access/refresh';
@@ -643,26 +780,28 @@ cp go-vue-admin-api setting.yaml /opt/go-admin/
 
 - **健康检查**：`GET /healthz`（无需鉴权），供容器/负载均衡探活
 - **优雅停机**：收到 SIGINT/SIGTERM 后停止接收新请求，在途请求最多 10 秒完成，日志队列排空后退出
-- **日志管理**：日志按日切割存于 `logs/` 目录，启动时自动清理 30 天前的旧文件
+- **日志管理**：日志按日切割存于 `logs/` 目录，按参数配置 `sys.log.retentionDays`（默认 30 天）自动清理旧文件
 - **配置热更新**：修改 `setting.yaml` 后自动生效（原子替换，无并发竞争）；被启动期一次性读取的项（如数据库连接、端口）仍需重启生效
 
 ### Docker 部署
 
-```dockerfile
-FROM golang:1.25-alpine AS builder
-WORKDIR /app
-COPY . .
-RUN go build -o go-vue-admin-api main.go
+仓库根已提供生产可用的容器化文件，直接使用即可（完整全栈编排见上方「🐳 Docker 一键部署」）：
 
-FROM alpine:latest
-RUN apk --no-cache add ca-certificates
-WORKDIR /root/
-COPY --from=builder /app/go-vue-admin-api .
-# 注意：setting.yaml 已被 .gitignore 忽略，构建镜像前需先在本地生成
-# （cp setting.example.yaml setting.yaml 并修改其中的敏感信息）
-COPY --from=builder /app/setting.yaml .
-EXPOSE 8080
-CMD ["./go-vue-admin-api"]
+- `Dockerfile`：多阶段构建（golang:1.25-alpine 编译 → alpine 运行，CGO_ENABLED=0，GOPROXY=goproxy.cn）
+- `docker-entrypoint.sh`：entrypoint 从 `setting.docker.yaml` 模板渲染配置 → 幂等迁移（`-db`）→ 启动服务
+- `docker-compose.yml`：MySQL + API + UI 三服务编排（健康检查、数据卷、依赖顺序）
+- `.env.example`：环境变量模板（数据库密码、JWT 密钥、端口）
+- `.dockerignore`：构建上下文精简（本地 setting.yaml/logs/uploads 不进镜像）
+
+仅构建 API 镜像（不用 compose）：
+
+```bash
+docker build -t go-vue-admin-api .
+docker run -d -p 8080:8080 \
+  -e MYSQL_ROOT_PASSWORD=your-db-password \
+  -e JWT_SIGNING_KEY=$(openssl rand -base64 48) \
+  -v $(pwd)/uploads:/app/uploads \
+  go-vue-admin-api
 ```
 
 ## 🙏 致谢
@@ -675,6 +814,10 @@ CMD ["./go-vue-admin-api"]
 | **GORM**    | Go ORM 库    | https://github.com/go-gorm/gorm   |
 | **Swagger** | API 文档工具 | https://github.com/swaggo/swag    |
 | **JWT-Go**  | JWT 认证库   | https://github.com/golang-jwt/jwt |
+| **Casbin**  | 权限管理库   | https://github.com/casbin/casbin  |
+| **Viper**   | 配置管理库   | https://github.com/spf13/viper    |
+| **logrus**  | 日志库       | https://github.com/sirupsen/logrus |
+| **gopsutil**| 系统监控库   | https://github.com/shirou/gopsutil |
 
 ## 📄 许可证
 
@@ -682,12 +825,13 @@ MIT License
 
 ## 🔗 相关仓库
 
-| 平台 | 地址 |
-|------|------|
+| 平台       | 地址                                        |
+| ---------- | ------------------------------------------- |
 | **GitHub** | https://github.com/Liukers/go-vue-admin-api |
-| **Gitee** | https://gitee.com/liukers/go-vue-admin-api |
+| **Gitee**  | https://gitee.com/liukers/go-vue-admin-api  |
 
 **配套前端**：
+
 - GitHub: https://github.com/Liukers/go-vue-admin-ui
 - Gitee: https://gitee.com/liukers/go-vue-admin-ui
 

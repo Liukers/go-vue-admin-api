@@ -162,6 +162,32 @@ func OperationLog() gin.HandlerFunc {
 	}
 }
 
+// RecordAuthOperationLog 为不在操作日志中间件覆盖内的认证端点（如 /refresh-token）
+// 手动补记操作日志：复用同一异步队列与开关判断。
+// 内容从简（不落请求/响应体，避免 token 等敏感信息进入日志）
+func RecordAuthOperationLog(c *gin.Context, userID uint, username, path string, status int, errMsg string) {
+	var settingService v1.SystemSettingService
+	if !settingService.IsOperationLogEnabled() {
+		return
+	}
+	log := models.OperationLog{
+		UserID:       userID,
+		Username:     username,
+		Method:       c.Request.Method,
+		Path:         path,
+		Status:       status,
+		ErrorMessage: errMsg,
+		IP:           c.ClientIP(),
+		UserAgent:    c.Request.UserAgent(),
+		CreatedAt:    models.LocalTime(time.Now()),
+	}
+	select {
+	case operationLogChan <- log:
+	default:
+		global.Log.Warn("操作日志队列已满，丢弃日志记录")
+	}
+}
+
 // getRoleName 获取角色名称（使用全局缓存）
 func getRoleName(roleId interface{}) string {
 	rid, ok := roleId.(uint)

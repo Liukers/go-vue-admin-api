@@ -1,0 +1,11 @@
+# 构建上下文精简：减少镜像体积与缓存失效
+.git
+logs/
+uploads/
+tmp/
+.env
+# 本地配置含敏感信息，绝不进入镜像（容器内由 entrypoint 从模板生成）
+setting.yaml
+# 测试与文档不参与构建（docs/ 为 Go 源码包需保留，勿忽略）
+*_test.go
+scripts/

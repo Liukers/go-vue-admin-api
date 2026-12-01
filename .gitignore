@@ -53,3 +53,6 @@ __debug_bin
 
 /tmp
 .air.toml
+
+# 上传文件存储目录
+/uploads/

@@ -1,10 +1,12 @@
 package util
 
 import (
+	"errors"
 	"fmt"
 	"go-vue-admin/global"
 	"go-vue-admin/models"
 	"go-vue-admin/models/constants"
+	"strings"
 
 	"gorm.io/gorm"
 )
@@ -37,14 +39,11 @@ func EnsureDefaultMenus(db *gorm.DB) (int, error) {
 	for _, seed := range models.DefaultMenuSeeds {
 		if id, exists := idByKey[seed.Key]; exists {
 			defaultIDs = append(defaultIDs, id)
-			// 老数据回填 api_path/method（仅当为空，不覆盖用户自定义）
+			// 老数据回填 api_path/method（仅当为空，不覆盖用户自定义）；
+			// 按钮的 api_path 支持逗号分隔多路径，种子里新增的端点（如批量操作）
+			// 需要增量合并进已有行，老库才能自动补齐
 			if seed.Menu.ApiPath != "" {
-				db.Model(&models.SystemMenu{}).
-					Where("id = ? AND (api_path = '' OR api_path IS NULL)", id).
-					Updates(map[string]interface{}{
-						"api_path": seed.Menu.ApiPath,
-						"method":   seed.Menu.Method,
-					})
+				mergeMenuApiPath(db, id, seed.Menu)
 			}
 			continue
 		}
@@ -92,6 +91,11 @@ func EnsureDefaultMenus(db *gorm.DB) (int, error) {
 		}
 	}
 
+	// 菜单收敛迁移：「参数配置」并入「系统设置」（存量库按钮改挂父菜单、删除旧菜单）
+	if err := migrateConfigMenuIntoSetting(db); err != nil {
+		return created, fmt.Errorf("参数配置菜单收敛迁移失败: %v", err)
+	}
+
 	// 修正历史数据：角色拥有按钮/子菜单但缺少其父菜单时，补挂父菜单。
 	// （前端角色弹窗只保存叶子节点，导致菜单本体缺失、角色"能看到菜单却没有查看权限"）
 	if err := backfillParentMenus(db); err != nil {
@@ -99,6 +103,76 @@ func EnsureDefaultMenus(db *gorm.DB) (int, error) {
 	}
 
 	return created, nil
+}
+
+// migrateConfigMenuIntoSetting 菜单收敛迁移（幂等）：
+// 「参数配置」菜单已并入「系统设置」（可视化分区表单 + 高级键值 Tab），
+// 存量库中挂在 /system/config 下的 system:config:* 按钮改挂到 /system/setting，
+// 并删除旧菜单行及其角色关联。权限点本身保留（按钮的 perm/api_path 不变，
+// 策略内容不受影响，启动时的全量策略重建会覆盖到）。
+// 新装库（种子已把按钮直接种到系统设置下）或已迁移库执行时为零副作用空操作。
+func migrateConfigMenuIntoSetting(db *gorm.DB) error {
+	var configMenu models.SystemMenu
+	if err := db.Where("path = ? AND menu_type = 2", "/system/config").First(&configMenu).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil // 菜单不存在：新装或已迁移
+		}
+		// 真实 DB 错误不能当"菜单不存在"吞掉，否则迁移静默失效
+		global.Log.Warnf("查询参数配置菜单失败（跳过本次收敛迁移）: %v", err)
+		return fmt.Errorf("查询参数配置菜单失败: %v", err)
+	}
+	var settingMenu models.SystemMenu
+	if err := db.Where("path = ? AND menu_type = 2", "/system/setting").First(&settingMenu).Error; err != nil {
+		return fmt.Errorf("系统设置菜单不存在，无法迁移参数配置菜单: %v", err)
+	}
+
+	// 按钮改挂系统设置菜单
+	if err := db.Model(&models.SystemMenu{}).
+		Where("menu_type = 3 AND parent_id = ? AND perm LIKE ?", configMenu.ID, "system:config:%").
+		Update("parent_id", settingMenu.ID).Error; err != nil {
+		return fmt.Errorf("参数配置按钮改挂失败: %v", err)
+	}
+	// 删除旧菜单的角色关联与菜单行
+	if err := db.Where("menu_id = ?", configMenu.ID).Delete(&models.SystemRoleMenu{}).Error; err != nil {
+		return fmt.Errorf("清理参数配置菜单角色关联失败: %v", err)
+	}
+	if err := db.Delete(&configMenu).Error; err != nil {
+		return fmt.Errorf("删除参数配置菜单失败: %v", err)
+	}
+	global.Log.Infof("菜单收敛：参数配置已并入系统设置（原菜单id=%d 已删除）", configMenu.ID)
+	return nil
+}
+
+// mergeMenuApiPath 回填/合并菜单的 api_path 与 method（幂等）
+// api_path 为空时直接回填种子值；非空时仅把种子中缺失的路径追加进去，
+// 用户自定义的已有路径不会被覆盖或删除
+func mergeMenuApiPath(db *gorm.DB, menuID uint, seed models.SystemMenu) {
+	var current models.SystemMenu
+	if err := db.Select("id", "api_path", "method").First(&current, menuID).Error; err != nil {
+		return
+	}
+	if current.ApiPath == "" {
+		db.Model(&models.SystemMenu{}).Where("id = ?", menuID).
+			Updates(map[string]interface{}{"api_path": seed.ApiPath, "method": seed.Method})
+		return
+	}
+	existing := make(map[string]bool)
+	for _, p := range strings.Split(current.ApiPath, ",") {
+		existing[strings.TrimSpace(p)] = true
+	}
+	merged := current.ApiPath
+	changed := false
+	for _, p := range strings.Split(seed.ApiPath, ",") {
+		p = strings.TrimSpace(p)
+		if p != "" && !existing[p] {
+			merged += "," + p
+			changed = true
+		}
+	}
+	if changed {
+		db.Model(&models.SystemMenu{}).Where("id = ?", menuID).
+			Updates(map[string]interface{}{"api_path": merged})
+	}
 }
 
 // backfillParentMenus 为缺少父菜单的角色-菜单关联补挂父菜单（幂等，每次启动执行）

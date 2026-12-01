@@ -142,14 +142,23 @@ func InitLogrus() *logrus.Logger {
 		logger.SetOutput(writer)
 	}
 
-	cleanExpiredLogs(m.Director, maxLogRetentionDays, logger)
+	cleanExpiredLogs(m.Director, defaultLogRetentionDays, logger)
 
 	global.Log = logger
 	return logger
 }
 
-// maxLogRetentionDays 日志文件保留天数（超期的按日切割日志会被自动清理）
-const maxLogRetentionDays = 30
+// defaultLogRetentionDays 日志文件默认保留天数（实际值读参数配置 sys.log.retentionDays；
+// 日志初始化早于数据库连接，启动期先用默认值清一次，DB 就绪后由 CleanExpiredLogs 按配置再清）
+const defaultLogRetentionDays = 30
+
+// CleanExpiredLogs 按指定保留天数清理日志文件（DB 就绪后按参数配置调用）
+func CleanExpiredLogs(retentionDays int) {
+	if retentionDays <= 0 {
+		retentionDays = defaultLogRetentionDays
+	}
+	cleanExpiredLogs(global.Config.Zap.Director, retentionDays, global.Log)
+}
 
 // cleanExpiredLogs 清理超过保留天数的日志文件（按文件名日期判断）
 func cleanExpiredLogs(dir string, retentionDays int, logger *logrus.Logger) {

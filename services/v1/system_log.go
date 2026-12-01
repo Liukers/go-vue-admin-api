@@ -5,6 +5,9 @@ import (
 
 	"go-vue-admin/global"
 	"go-vue-admin/models"
+	"go-vue-admin/models/res"
+
+	"gorm.io/gorm"
 )
 
 type SystemLogService struct{}
@@ -79,6 +82,34 @@ func (s *SystemLogService) DeleteOperationLog(id uint) error {
 // DeleteLoginLog 删除登录日志
 func (s *SystemLogService) DeleteLoginLog(id uint) error {
 	return global.DB.Delete(&models.LoginLog{}, id).Error
+}
+
+// BatchDeleteOperationLogs 批量删除操作日志（全部存在才执行，任一缺失整体不删）
+func (s *SystemLogService) BatchDeleteOperationLogs(ids []uint) error {
+	var count int64
+	if err := global.DB.Model(&models.OperationLog{}).Where("id IN ?", ids).Count(&count).Error; err != nil {
+		return res.NewAppErrorWithErr(res.ErrorCodeDBError, res.GetErrorMsg(res.ErrorCodeDBError), err)
+	}
+	if count != int64(len(uniqueUint(ids))) {
+		return res.NewAppErrorByCode(res.ErrorCodeNotFound)
+	}
+	return global.DB.Transaction(func(tx *gorm.DB) error {
+		return tx.Delete(&models.OperationLog{}, ids).Error
+	})
+}
+
+// BatchDeleteLoginLogs 批量删除登录日志（全部存在才执行，任一缺失整体不删）
+func (s *SystemLogService) BatchDeleteLoginLogs(ids []uint) error {
+	var count int64
+	if err := global.DB.Model(&models.LoginLog{}).Where("id IN ?", ids).Count(&count).Error; err != nil {
+		return res.NewAppErrorWithErr(res.ErrorCodeDBError, res.GetErrorMsg(res.ErrorCodeDBError), err)
+	}
+	if count != int64(len(uniqueUint(ids))) {
+		return res.NewAppErrorByCode(res.ErrorCodeNotFound)
+	}
+	return global.DB.Transaction(func(tx *gorm.DB) error {
+		return tx.Delete(&models.LoginLog{}, ids).Error
+	})
 }
 
 // ClearOperationLog 按保留天数清理操作日志（days=0 时清理全部）

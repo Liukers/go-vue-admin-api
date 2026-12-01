@@ -1,0 +1,71 @@
+# go-vue-admin-api Docker 部署配置模板
+# 容器启动时由 docker-entrypoint.sh 用 envsubst 替换 ${VAR} 生成 setting.yaml，
+# 变量来自 docker-compose.yml 注入的环境变量（值在 .env 中维护，勿提交 .env）
+#
+# 与 setting.example.yaml 的差异：
+# - mode=release、mysql 指向 compose 服务名 mysql、密钥/密码从环境变量注入
+# - CORS 无需配置白名单：UI 容器 nginx 将 /api/ 与 /uploads/ 反代到 api:8080，
+#   浏览器视角为同源请求，不触发跨域
+
+system:
+  addr: 8080
+  mode: release
+  db-type: mysql
+  # UI 容器 nginx 反代 /api/，需信任其传来的 X-Forwarded-For 以获取真实客户端 IP
+  trust-proxy: true
+  casbin-config: |
+    [request_definition]
+    r = sub, obj, act
+
+    [policy_definition]
+    p = sub, obj, act
+
+    [role_definition]
+    g = _, _
+
+    [policy_effect]
+    e = some(where (p.eft == allow))
+
+    [matchers]
+    m = g(r.sub, p.sub) && keyMatch2(r.obj, p.obj) && (r.act == p.act || p.act == '*')
+
+mysql:
+  path: mysql
+  port: 3306
+  config: "charset=utf8mb4&collation=utf8mb4_unicode_ci&parseTime=True&loc=Local"
+  db-name: go-vue-admin
+  username: root
+  password: "${MYSQL_ROOT_PASSWORD}"
+  max-idle-conns: 10
+  max-open-conns: 100
+  log-mode: warn
+  log-zap: true
+
+jwt:
+  # 从 .env 的 JWT_SIGNING_KEY 注入（必须 openssl rand -base64 48 生成；
+  # release 模式下为空或使用已知弱密钥将拒绝启动）
+  signing-key: "${JWT_SIGNING_KEY}"
+  access-token-expires-time: 2
+  refresh-token-expires-time: 168
+  expires-time: 24
+  buffer-time: 1
+  issuer: go-vue-admin
+
+zap:
+  level: info
+  format: console
+  prefix: '[go-vue-admin]'
+  director: logs
+  show-line: true
+  encode-level: LowercaseColorLevelEncoder
+  stacktrace-key: stacktrace
+  log-in-console: true
+
+casbin:
+  model-path: './rbac_model.conf'
+
+# 同源反代部署无需 CORS 白名单（浏览器不跨域）；保留配置段防止读取方空指针
+cors:
+  mode: strict-whitelist
+  whitelist: []
+  allow-all: false

@@ -6,6 +6,10 @@ type ServiceGroup struct {
 	SystemRoleService
 	SystemLogService
 	SystemSettingService
+	SystemOnlineService
+	SystemConfigService
+	SystemDictService
+	DemoArticleService
 }
 
 var ServiceGroupApp = new(ServiceGroup)

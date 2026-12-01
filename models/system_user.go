@@ -83,3 +83,14 @@ type SystemUserPasswordReq struct {
 	OldPassword string `json:"oldPassword" binding:"required"`
 	NewPassword string `json:"newPassword" binding:"required,password"`
 }
+
+// SystemUserBatchIDsReq 批量操作请求参数（批量删除/批量启停用共用）
+type SystemUserBatchIDsReq struct {
+	IDs []uint `json:"ids" binding:"required,min=1"`
+}
+
+// SystemUserBatchStatusReq 批量启停用请求参数
+type SystemUserBatchStatusReq struct {
+	IDs    []uint `json:"ids" binding:"required,min=1"`
+	Status uint   `json:"status" binding:"required,oneof=1 2"`
+}

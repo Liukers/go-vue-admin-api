@@ -10,6 +10,12 @@ type ApiGroup struct {
 	SystemLogApi
 	SystemSettingApi
 	SystemCaptchaApi
+	SystemOnlineApi
+	SystemUploadApi
+	SystemConfigApi
+	SystemDictApi
+	DemoArticleApi
+	SystemMonitorApi
 }
 
 var (
@@ -17,6 +23,10 @@ var (
 	systemRoleService    = v1.ServiceGroupApp.SystemRoleService
 	systemLogService     = v1.ServiceGroupApp.SystemLogService
 	systemSettingService = v1.ServiceGroupApp.SystemSettingService
+	systemOnlineService  = v1.ServiceGroupApp.SystemOnlineService
+	systemConfigService  = v1.ServiceGroupApp.SystemConfigService
+	systemDictService    = v1.ServiceGroupApp.SystemDictService
+	demoArticleService   = v1.ServiceGroupApp.DemoArticleService
 )
 
 var ApiGroupApp = new(ApiGroup)

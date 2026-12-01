@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/base64"
+	"go-vue-admin/models/constants"
 	"image"
 	"image/color"
 	"image/draw"
@@ -11,11 +12,43 @@ import (
 	"math/big"
 	"os"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 )
 
 // ========== 验证码存储 ==========
+
+// ConfigGetter 配置读取入口（由 services 包初始化时注入 system_config 缓存读取函数；
+// util 不能 import services——services 已依赖 util，反向依赖会形成 import 循环。
+// 未注入时（如 util 独立测试）回退默认值，行为与原硬编码一致）
+var ConfigGetter func(key string) (string, bool)
+
+// captchaConfigInt 读取验证码相关整数配置并按共享规则表夹取区间，
+// 缺失/非法/越界回退默认值（防止超大 length 导致内存放大）
+func captchaConfigInt(key string, def int) int {
+	if ConfigGetter == nil {
+		return def
+	}
+	value, found := ConfigGetter(key)
+	if !found {
+		return def
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil {
+		return def
+	}
+	if rule, ok := constants.BuiltinConfigValueRules[key]; ok {
+		if n < rule.Min || n > rule.Max {
+			return def
+		}
+		return n
+	}
+	if n <= 0 {
+		return def
+	}
+	return n
+}
 
 type captchaStore struct {
 	mu       sync.RWMutex
@@ -129,7 +162,9 @@ func (s *captchaStore) evictOldestLocked(n int) {
 const (
 	captchaWidth  = 120
 	captchaHeight = 40
-	captchaLen    = 4
+	// 默认验证码位数/有效期（实际值读参数配置 sys.captcha.length / sys.captcha.ttlMinutes）
+	defaultCaptchaLen       = 4
+	defaultCaptchaTTLMinute = 5
 )
 
 var (
@@ -139,12 +174,16 @@ var (
 )
 
 // GenerateCaptcha 生成验证码，返回验证码ID、验证码内容和base64图片
+// 位数与有效期读参数配置（sys.captcha.length / sys.captcha.ttlMinutes），缺失回退默认
 func GenerateCaptcha() (id, code, base64Img string) {
+	length := captchaConfigInt(constants.ConfigKeyCaptchaLength, defaultCaptchaLen)
+	ttlMinutes := captchaConfigInt(constants.ConfigKeyCaptchaTTLMinutes, defaultCaptchaTTLMinute)
+
 	id = GenerateUUID()
-	code = randDigitCode(captchaLen)
+	code = randDigitCode(length)
 	img := drawDigitCaptcha(code)
 	base64Img = imageToBase64(img)
-	defaultCaptchaStore.Set(id, code, 5*time.Minute)
+	defaultCaptchaStore.Set(id, code, time.Duration(ttlMinutes)*time.Minute)
 	return
 }
 

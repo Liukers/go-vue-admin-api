@@ -6,6 +6,7 @@ import (
 	"go-vue-admin/global"
 	"go-vue-admin/models"
 	"go-vue-admin/models/constants"
+	servicesv1 "go-vue-admin/services/v1"
 	"go-vue-admin/util"
 )
 
@@ -36,6 +37,9 @@ func ResetAdminPassword() {
 		fmt.Printf("密码重置失败: %v\n", err)
 		return
 	}
+
+	// 旧 token 已全部失效，级联清理会话避免"幽灵在线"（best-effort）
+	servicesv1.CascadeDeleteUserSessions(user.ID)
 
 	fmt.Println("✅ 管理员密码已重置为: admin123")
 }
@@ -100,6 +104,11 @@ func MigrateDB() {
 		&models.SystemSetting{},
 		&models.OperationLog{},
 		&models.LoginLog{},
+		&models.SystemLoginSession{},
+		&models.SystemConfig{},
+		&models.SystemDictType{},
+		&models.SystemDictData{},
+		&models.DemoArticle{},
 	)
 	if err != nil {
 		fmt.Printf("数据库迁移失败: %v\n", err)
@@ -113,6 +122,16 @@ func MigrateDB() {
 	fixCharset()
 
 	fmt.Println("数据库迁移完成")
+
+	// 内置参数配置键迁移（从 system_setting 平移老库配置，幂等）
+	if err := servicesv1.EnsureBuiltinConfigs(db); err != nil {
+		fmt.Printf("内置配置键迁移失败: %v\n", err)
+	}
+
+	// 内置数据字典种子（幂等）
+	if err := servicesv1.EnsureBuiltinDicts(db); err != nil {
+		fmt.Printf("内置字典迁移失败: %v\n", err)
+	}
 
 	// 初始化基础数据
 	initBaseData()
@@ -312,9 +331,6 @@ func initBaseData() {
 	// 初始化菜单数据及权限
 	initMenuData()
 
-	// 初始化系统设置（默认关闭日志）
-	initSystemSetting()
-
 	// 初始化Casbin权限
 	initCasbinPolicy()
 }
@@ -332,30 +348,6 @@ func initMenuData() {
 		fmt.Println("菜单数据已存在，无需创建")
 	}
 	fmt.Println("菜单数据初始化完成")
-}
-
-// initSystemSetting 初始化系统设置
-func initSystemSetting() {
-	db := global.DB
-
-	// 检查是否已存在设置
-	var count int64
-	db.Model(&models.SystemSetting{}).Count(&count)
-	if count > 0 {
-		fmt.Println("系统设置已存在，跳过初始化")
-		return
-	}
-
-	setting := models.SystemSetting{
-		EnableOperationLog: 2, // 默认关闭
-		EnableLoginLog:     2, // 默认关闭
-	}
-	if err := db.Create(&setting).Error; err != nil {
-		fmt.Printf("创建系统设置失败: %v\n", err)
-		return
-	}
-
-	fmt.Println("系统设置初始化完成（默认关闭操作日志和登录日志）")
 }
 
 // initCasbinPolicy 初始化Casbin策略（按角色菜单为所有角色全量重建）

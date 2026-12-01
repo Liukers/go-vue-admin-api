@@ -8,6 +8,8 @@ import (
 	"go-vue-admin/flag"
 	"go-vue-admin/global"
 	"go-vue-admin/middleware"
+	"go-vue-admin/models"
+	"go-vue-admin/models/constants"
 	"go-vue-admin/router/v1"
 	servicesv1 "go-vue-admin/services/v1"
 	"go-vue-admin/util"
@@ -19,6 +21,18 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+// @title Go-Vue-Admin API
+// @version 2.2.0
+// @description 基于 Go (Gin) 的轻量级 RBAC 后台管理 API 服务：双 Token 无感刷新、RBAC 权限管理、数据字典、参数配置、在线用户、服务监控。
+// @contact.name Liukers
+// @contact.url https://github.com/Liukers/go-vue-admin-api
+// @license.name MIT
+// @license.url https://github.com/Liukers/go-vue-admin-api/blob/main/LICENSE
+// @securityDefinitions.apikey BearerAuth
+// @in header
+// @name Authorization
+// @description 输入格式：Bearer {accessToken}
 
 func main() {
 	opt := flag.Parse()
@@ -45,6 +59,34 @@ func main() {
 	if err := middleware.InitTokenBlacklistTable(); err != nil {
 		global.Log.Fatalf("初始化token黑名单表失败: %v", err)
 	}
+
+	// 登录会话表随版本新增，启动时幂等建表：
+	// 避免老库未执行 -db 迁移时登录写会话报错（AutoMigrate 只增不删，安全可重复）
+	if err := global.DB.AutoMigrate(&models.SystemLoginSession{}); err != nil {
+		global.Log.Fatalf("初始化登录会话表失败: %v", err)
+	}
+
+	// 通用配置表与内置键启动兜底（老库未跑 -db 时开关读取不至于落空，幂等）
+	if err := global.DB.AutoMigrate(&models.SystemConfig{}); err != nil {
+		global.Log.Fatalf("初始化参数配置表失败: %v", err)
+	}
+	if err := servicesv1.EnsureBuiltinConfigs(global.DB); err != nil {
+		global.Log.Errorf("内置配置键初始化失败: %v", err)
+	}
+
+	// 数据字典表与内置字典启动兜底（幂等）
+	if err := global.DB.AutoMigrate(&models.SystemDictType{}, &models.SystemDictData{}, &models.DemoArticle{}); err != nil {
+		global.Log.Fatalf("初始化数据字典/示例表失败: %v", err)
+	}
+	if err := servicesv1.EnsureBuiltinDicts(global.DB); err != nil {
+		global.Log.Errorf("内置字典初始化失败: %v", err)
+	}
+
+	// 日志初始化早于数据库连接，启动时按默认天数清过一次；
+	// DB 就绪后按参数配置 sys.log.retentionDays 再清一次（配置值小于默认值时补清）
+	core.CleanExpiredLogs((&servicesv1.SystemConfigService{}).GetIntConfigClamped(constants.ConfigKeyLogRetentionDays, 30,
+		constants.BuiltinConfigValueRules[constants.ConfigKeyLogRetentionDays].Min,
+		constants.BuiltinConfigValueRules[constants.ConfigKeyLogRetentionDays].Max))
 
 	// 鉴权组件不可用时继续运行会导致中间件nil指针panic，必须fail-fast
 	global.Casbin = core.InitCasbin()

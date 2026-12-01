@@ -6,6 +6,7 @@ import (
 	"go-vue-admin/global"
 	"go-vue-admin/models"
 	"go-vue-admin/models/res"
+	v1 "go-vue-admin/services/v1"
 	"go-vue-admin/util"
 	"strings"
 	"sync/atomic"
@@ -62,7 +63,7 @@ func InitTokenBlacklistTable() error {
 	return nil
 }
 
-// StartTokenBlacklistCleanup 定期清理过期黑名单记录并清扫过期刷新锁（直到 ctx 取消）
+// StartTokenBlacklistCleanup 定期清理过期黑名单记录、过期刷新锁与过期登录会话（直到 ctx 取消）
 func StartTokenBlacklistCleanup(ctx context.Context, interval time.Duration) {
 	cleanup := func() {
 		tb := &TokenBlacklist{}
@@ -70,6 +71,11 @@ func StartTokenBlacklistCleanup(ctx context.Context, interval time.Duration) {
 			global.Log.Warnf("清理过期token黑名单失败: %v", err)
 		}
 		sweepExpiredRefreshLocks()
+		// 过期会话不会被查询命中，定期删除防止表膨胀
+		sessionSvc := &v1.SystemOnlineService{}
+		if err := sessionSvc.CleanExpiredSessions(); err != nil {
+			global.Log.Warnf("清理过期登录会话失败: %v", err)
+		}
 	}
 	cleanup()
 	ticker := time.NewTicker(interval)
@@ -109,17 +115,17 @@ func (tb *TokenBlacklist) AddToBlacklistWithType(token string, tokenType string,
 	return nil
 }
 
-// AddUserToBlacklist 将指定用户踢下线
+// InvalidateUserTokens 吊销指定用户的全部 token（踢人下线的生效机制）
 // 实现方式是递增该用户的 password_version：JWTAuth 中间件会对比 token 中的
 // password_version 与数据库当前值，不匹配即拒绝，因此该用户已签发的所有
-// accessToken/refreshToken 立即全部失效（真正的踢人下线）。
-// 黑名单是按 token 精确匹配的，无法在未收集到全部 token 的情况下按用户踢出，
-// 旧的 UPDATE 黑名单实现因此从未生效。递增密码版本后顺带清理该用户的黑名单残留记录。
-func (tb *TokenBlacklist) AddUserToBlacklist(userID uint) error {
-	if !blacklistTableReady.Load() {
-		return errors.New("token黑名单表未初始化")
-	}
-
+// accessToken/refreshToken 立即全部失效。黑名单是按 token 精确匹配的，
+// 无法在未收集到全部 token 的情况下按用户吊销，故不挂在 TokenBlacklist 上
+// （主操作在 system_user 表），作为 middleware 包级函数供 api 层调用。
+// 递增密码版本后顺带清理该用户的黑名单残留记录。
+func InvalidateUserTokens(userID uint) error {
+	// 注意：本函数不检查 blacklistTableReady——主操作是递增 system_user 的
+	// password_version（踢人生效的关键），与黑名单表是否就绪无关；
+	// 黑名单残留清理是附属动作，表缺失时仅 Warn 不影响主流程
 	result := global.DB.Model(&models.SystemUser{}).
 		Where("id = ?", userID).
 		Update("password_version", gorm.Expr("password_version + 1"))
@@ -227,6 +233,9 @@ func LogoutHandler(c *gin.Context) {
 			if err := tb.AddToBlacklistWithType(refreshToken, util.TokenTypeRefresh, claims.UserID, claims.ExpiresAt.Time); err != nil {
 				global.Log.Errorf("添加refreshToken到黑名单失败: %v", err)
 			}
+			// 登出即结束会话：删除在线会话记录
+			sessionSvc := &v1.SystemOnlineService{}
+			sessionSvc.DeleteSessionByJTI(claims.RegisteredClaims.ID)
 		}
 	}
 

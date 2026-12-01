@@ -32,7 +32,14 @@ func setupUserDB(t *testing.T) {
 	if err := db.AutoMigrate(&models.SystemUser{}); err != nil {
 		t.Fatalf("AutoMigrate失败: %v", err)
 	}
+	// 配置表一并迁移：消费点（登录锁定阈值等）读配置时不再因表缺失刷错误日志；
+	// 并重置包级配置缓存，避免用例间串值
+	if err := db.AutoMigrate(&models.SystemConfig{}); err != nil {
+		t.Fatalf("AutoMigrate失败: %v", err)
+	}
+	invalidateConfigCache()
 	t.Cleanup(func() {
+		invalidateConfigCache()
 		global.DB = nil
 	})
 }

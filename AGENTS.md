@@ -54,18 +54,25 @@ Go-Vue-Admin 的后端 API：基于 RBAC 的权限管理后台，双 Token（acc
 
 ## 5. 关键机制速查
 
-- **双 Token 无感刷新**：登录签发 accessToken(2h)+refreshToken(7d)（`services/v1/system_user.go:164`）。accessToken 临近过期（<buffer-time）时 JWTAuth 在响应头 `X-Refresh-Token` 直接下发生成的新 accessToken 并把旧 token 拉黑（`middleware/jwt_auth.go:56`）；refreshToken 主动换发走 `POST /refresh-token`（`api/v1/system_user.go:74`）。⚠️ 调用姿势易错：refresh-token 是 `Authorization: Bearer <refreshToken>`（传 refreshToken 本身，**不是**过期的 accessToken，传错返回 2003/2000 易误判）；响应头 `X-Refresh-Token` 的值是**新 accessToken**（命名有误导性）。
-- **password_version 每请求校验**：JWTAuth 对比 DB 当前值与 token 内值（`middleware/jwt_auth.go:107`），改密/踢人下线=递增该字段，旧 token 立即全失效；refresh 接口同样校验（`api/v1/system_user.go:121`）。
-- **Casbin 接口级鉴权**：`middleware/casbin_auth.go:12` 按 `role_<id>` + path + method 判定；策略由 `util/casbin_policy.go:76 SyncAllRolesCasbinPolicies` 以 `system_role_menu + system_menu` 为唯一数据源全量重建。前端按钮级 perms 来自 `services/v1/system_user.go:262 getUserPerms`（admin 返回 `*:*:*`）。
-- **Token 黑名单**：按 token 精确匹配（不按用户），登出/刷新/自动刷新都会拉黑（`middleware/token_blacklist.go`）；踢人下线不用黑名单，走递增 password_version（`middleware/token_blacklist.go:118`）。
-- **登录失败锁定**：连续 5 次失败锁 30 分钟，单次 UPDATE 原子完成（`services/v1/system_user.go:278 handleLoginFailure`）。
-- **异步日志队列**：操作日志 `middleware/operation_log.go:19`、登录日志 `services/v1/system_user.go:330`，缓冲区 500 条满则丢弃并告警，不阻塞请求；优雅停机时排空（main.go）。
+- **双 Token 无感刷新**：登录签发 accessToken(2h)+refreshToken(7d)（`services/v1/system_user.go Login`）。accessToken 临近过期（<buffer-time）时 JWTAuth 在响应头 `X-Refresh-Token` 直接下发生成的新 accessToken 并把旧 token 拉黑（`middleware/jwt_auth.go JWTAuth`）；refreshToken 主动换发走 `POST /refresh-token`（`api/v1/system_user.go RefreshToken`）。⚠️ 调用姿势易错：refresh-token 是 `Authorization: Bearer <refreshToken>`（传 refreshToken 本身，**不是**过期的 accessToken，传错返回 2003/2000 易误判）；响应头 `X-Refresh-Token` 的值是**新 accessToken**（命名有误导性）。
+- **password_version 每请求校验**：JWTAuth 对比 DB 当前值与 token 内值（`middleware/jwt_auth.go JWTAuth`），改密/踢人下线=递增该字段，旧 token 立即全失效；refresh 接口同样校验（`api/v1/system_user.go RefreshToken`）。
+- **Casbin 接口级鉴权**：`middleware/casbin_auth.go CasbinAuth` 按 `role_<id>` + path + method 判定；策略由 `util/casbin_policy.go SyncAllRolesCasbinPolicies` 以 `system_role_menu + system_menu` 为唯一数据源全量重建。前端按钮级 perms 来自 `services/v1/system_user.go getUserPerms`（admin 返回 `*:*:*`）。
+- **Token 黑名单**：按 token 精确匹配（不按用户），登出/刷新/自动刷新都会拉黑（`middleware/token_blacklist.go`）；踢人下线不用黑名单，走递增 password_version（`middleware/token_blacklist.go InvalidateUserTokens`）。
+- **在线用户会话**：`system_login_session` 表以 refreshToken 的 jti 为键（登录/旋转写入、登出/旋转删除），仅用于展示与踢人，JWTAuth 不校验 jti；同设备（同用户+同IP+同UA）重登录顶替旧会话而非新增（`CreateSession` 事务内先删后插，防废弃会话累积）；踢人=`api/v1/system_online.go KickUser`（先递增 password_version 使 token 失效、后删该用户全部会话）。表在启动时幂等 AutoMigrate（main.go）。
+- **按钮多 api_path**：菜单/按钮的 `api_path` 支持逗号分隔多路径（同一权限点复用到多个端点，如批量操作），策略生成时逐路径拆分（`util/casbin_policy.go`），种子合并逻辑在 `util/ensure_menus.go mergeMenuApiPath`。
+- **文件上传**：`POST /api/v1/system/upload`（jpg/jpeg/png/webp ≤2MB），存 `./uploads/YYYYMM/uuid.ext`，静态服务 `/uploads` 公开访问（UUID 不可枚举）；该端点在所有角色的 baseRolePolicies 中（认证即可用）。
+- **通用参数配置**：`system_config` 键值对表（RuoYi sys_config 同款），全量内存缓存 + 写操作主动失效（`services/v1/system_config.go`）；内置键 `sys.log.operation`/`sys.log.login` 由 `EnsureBuiltinConfigs` 幂等迁移（老库从 system_setting 平移，-db 与启动兜底都会执行）；`GET/PUT /settings` 是兼容层（`SystemSettingService` 内部读写内置键，旧 system_setting 表作废保留）；运行时读配置走 `GET /configs/key/:key` 或批量 `GET /configs/values?keys=a,b`（均认证即可，在 baseRolePolicies）；可视化表单写值走 `PUT /configs/key/:key`（并入 system:config:edit 权限）。「参数配置」菜单已并入「系统设置」（高级键值 Tab），存量库由 `util/ensure_menus.go migrateConfigMenuIntoSetting` 幂等收敛。9 个运营参数已配置化（`models/constants` ConfigKeyXxx：登录锁定阈值/时长、上传上限/白名单、验证码位数/有效期、日志保留天数、登录/验证码限流），消费点请求时读缓存并 clamp 到规则表区间、非法/越界值回退默认并 Warn 一次（`GetIntConfigClamped`）；util 包通过 `util.ConfigGetter` 注入读取（避免 util→services 循环依赖）。**约定：运行时读取端点（/configs/key、/configs/values）仅放行 `sys.` 前缀键，敏感信息（密钥/凭据）禁止入 system_config 表**；内置键值有规则表 `models/constants/config_rules.go`（写入端校验 + 消费端 clamp 共用）。
+- **示例业务模块**：「文章管理」（/api/v1/demo/articles）是二开参考实现——新模块照抄 `models/demo_article.go` + `services/v1/demo_article.go` + `api/v1/demo_article.go` + `router/v1/demo.go` + 菜单/字典种子（biz_article_status 示范非内置自定义字典），注释解释了每层职责。
+- **服务监控**：`GET /api/v1/system/monitor/server`（gopsutil + runtime 采集 CPU/内存/多磁盘挂载点/Go 运行时/DB 连接池/负载/网络 IO/进程，单项失败降级为 0 不 500；菜单 system:monitor:view 无按钮，策略由菜单 api_path 生成）。
+- **数据字典**：`system_dict_type` + `system_dict_data` 两表（RuoYi 同款），5 个内置字典（sys_user_status 等，与 constants 取值对齐）由 `EnsureBuiltinDicts` 幂等种子；运行时查询 `GET /dicts/:type`（认证即可，仅启用类型+启用项，epoch 缓存模式同 config）；内置类型/数据项禁删、内置禁改编码/键值；删除自定义类型级联删数据项。
+- **登录失败锁定**：默认连续 5 次失败锁 30 分钟（`sys.login.maxRetry`/`sys.login.lockMinutes` 可配置），单次 UPDATE 原子完成（`services/v1/system_user.go handleLoginFailure`）。
+- **异步日志队列**：操作日志 `middleware/operation_log.go operationLogChan`、登录日志 `services/v1/system_user.go loginLogChan`，缓冲区 500 条满则丢弃并告警，不阻塞请求；优雅停机时排空（main.go）。
 
 ## 6. 「改 XX 先读这些文件」索引
 
 | 需求 | 先读 |
 | --- | --- |
-| 登录/认证/Token | `middleware/jwt_auth.go`、`api/v1/system_user.go`（Login/RefreshToken/Logout）、`middleware/token_blacklist.go`、`util/jwt.go`、`services/v1/system_user.go:164` |
+| 登录/认证/Token | `middleware/jwt_auth.go`、`api/v1/system_user.go`（Login/RefreshToken/Logout）、`middleware/token_blacklist.go`、`util/jwt.go`、`services/v1/system_user.go Login` |
 | RBAC 权限 | `middleware/casbin_auth.go`、`util/casbin_policy.go`、`core/casbin.go`、`services/v1/system_role.go`、`util/ensure_menus.go` |
 | 加 CRUD 接口 | 同域 `api/v1/system_xxx.go` + `services/v1/system_xxx.go` + `models/system_xxx.go` + `router/v1/system.go`，参照现有增删改查四件套与 Swagger 注解 |
 | 改配置项 | `conf/conf.go`（结构体+mapstructure tag）、`setting.example.yaml`、`core/conf.go`；请求路径读取用 `conf.GetConfig()` |
@@ -74,7 +81,7 @@ Go-Vue-Admin 的后端 API：基于 RBAC 的权限管理后台，双 Token（acc
 ## 7. 已知注意事项
 
 - `setting.yaml` 被 gitignore，模板是 `setting.example.yaml`；本地需复制后填写数据库与 JWT 密钥。
-- 表结构变更：改 `models/` tag 后执行 `make db`；username 唯一索引降级等"删索引"类迁移 GORM AutoMigrate 不会自动做，逻辑在 `flag/db.go:129 downgradeUsernameUniqueIndex`。
+- 表结构变更：改 `models/` tag 后执行 `make db`；username 唯一索引降级等"删索引"类迁移 GORM AutoMigrate 不会自动做，逻辑在 `flag/db.go downgradeUsernameUniqueIndex`。
 - 无远程 CI；已配本地 pre-push 钩子（`make hooks` 启用，脚本在 `scripts/hooks/pre-push`），push 前自动跑 vet/gofmt/test。commit 前如需全面自检：`make test`、`go build ./...`、`go vet ./...`、`gofmt -l .`（应无输出）。
 - 错误码与前端 `go-vue-admin-ui/src/utils/errorCode.ts` 有对齐约定：改 `models/res/err_code.go` 的错误码值/语义时需同步检查前端。
 - `make swagger` 需要 `swag` 命令（`make install-swag` 安装，或直接用 `~/go/bin/swag`）。

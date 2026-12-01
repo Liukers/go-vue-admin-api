@@ -57,3 +57,34 @@ func TestVerifyCaptchaNormalFlow(t *testing.T) {
 		t.Error("空id/空answer应恒失败")
 	}
 }
+
+func TestGenerateCaptchaConfigurableLength(t *testing.T) {
+	// 注入配置读取（生产由 services 包 init 注入 system_config 缓存）
+	old := util.ConfigGetter
+	t.Cleanup(func() { util.ConfigGetter = old })
+
+	util.ConfigGetter = func(key string) (string, bool) {
+		if key == "sys.captcha.length" {
+			return "6", true
+		}
+		return "", false
+	}
+	_, code, _ := util.GenerateCaptcha()
+	if len(code) != 6 {
+		t.Errorf("配置 length=6 时验证码位数 = %d, 期望 6", len(code))
+	}
+
+	// 配置缺失/非法 → 回退默认 4 位
+	util.ConfigGetter = func(key string) (string, bool) { return "abc", true }
+	_, code, _ = util.GenerateCaptcha()
+	if len(code) != 4 {
+		t.Errorf("非法配置应回退默认 4 位, 实际 %d", len(code))
+	}
+
+	// 未注入 ConfigGetter（util 独立使用场景）→ 默认 4 位
+	util.ConfigGetter = nil
+	_, code, _ = util.GenerateCaptcha()
+	if len(code) != 4 {
+		t.Errorf("未注入配置读取时应为默认 4 位, 实际 %d", len(code))
+	}
+}

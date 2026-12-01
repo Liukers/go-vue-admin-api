@@ -4,100 +4,98 @@ import (
 	"errors"
 	"go-vue-admin/global"
 	"go-vue-admin/models"
-	"sync"
+	"go-vue-admin/models/constants"
+	"strconv"
 	"time"
 )
 
+// SystemSettingService 系统设置服务（兼容层）
+// Deprecated 存储已迁移到 system_config 通用配置表（内置键 sys.log.operation /
+// sys.log.login），本服务保留原有方法签名与语义，内部读写新配置，
+// 使 GET/PUT /settings 端点与所有开关消费方（操作/登录日志）无感切换
 type SystemSettingService struct{}
 
-// 系统设置内存缓存（设置项极少变更却被每个请求读取，缓存避免反复查库；
-// 更新设置后主动失效，下次读取重新加载）
-var (
-	settingCache   *models.SystemSetting
-	settingCacheMu sync.RWMutex
-)
+// configSvc 复用通用配置服务的缓存读取
+var configSvc = &SystemConfigService{}
 
-// GetSetting 获取系统设置（优先读缓存；如果不存在则创建默认设置）
+// GetSetting 获取系统设置（从内置配置键回读；键缺失时按默认关闭，兼容迁移未执行的场景）
 func (s *SystemSettingService) GetSetting() (*models.SystemSetting, error) {
-	settingCacheMu.RLock()
-	if settingCache != nil {
-		// 返回副本，防止调用方意外修改缓存内容
-		cached := *settingCache
-		settingCacheMu.RUnlock()
-		return &cached, nil
+	setting := &models.SystemSetting{
+		EnableOperationLog: 2, // 默认关闭
+		EnableLoginLog:     2, // 默认关闭
 	}
-	settingCacheMu.RUnlock()
-
-	var setting models.SystemSetting
-	err := global.DB.First(&setting).Error
-	if err != nil {
-		// 如果没有记录，创建默认设置（默认关闭）
-		setting = models.SystemSetting{
-			EnableOperationLog: 2, // 默认关闭
-			EnableLoginLog:     2, // 默认关闭
-		}
-		if createErr := global.DB.Create(&setting).Error; createErr != nil {
-			return nil, createErr
+	if value, found := configSvc.GetConfigValue(constants.ConfigKeyLogOperation); found {
+		if v, err := strconv.Atoi(value); err == nil {
+			setting.EnableOperationLog = v
 		}
 	}
-
-	settingCacheMu.Lock()
-	settingCache = &setting
-	settingCacheMu.Unlock()
-	return &setting, nil
+	if value, found := configSvc.GetConfigValue(constants.ConfigKeyLogLogin); found {
+		if v, err := strconv.Atoi(value); err == nil {
+			setting.EnableLoginLog = v
+		}
+	}
+	// 最后更新时间取内置键的最近更新：旧 system_setting 表已停写，
+	// 不回填会向前端返回 Go 零值时间（0001-01-01）
+	var latest *time.Time
+	if err := global.DB.Model(&models.SystemConfig{}).
+		Where("config_key IN ?", []string{constants.ConfigKeyLogOperation, constants.ConfigKeyLogLogin}).
+		Select("MAX(updated_at)").Scan(&latest).Error; err != nil {
+		// 查询失败仅影响 updatedAt 展示，不回填零值以外的处理，但需留痕
+		global.Log.Debugf("查询内置配置更新时间失败: %v", err)
+	}
+	if latest != nil {
+		setting.UpdatedAt = models.LocalTime(*latest)
+	}
+	return setting, nil
 }
 
-// invalidateSettingCache 使设置缓存失效
-func (s *SystemSettingService) invalidateSettingCache() {
-	settingCacheMu.Lock()
-	settingCache = nil
-	settingCacheMu.Unlock()
-}
-
-// UpdateSetting 更新系统设置（成功后使缓存失效）
+// UpdateSetting 更新系统设置（写入内置配置键，写后缓存自动失效）
 func (s *SystemSettingService) UpdateSetting(setting *models.SystemSetting) error {
 	if setting == nil {
 		return errors.New("设置信息不能为空")
 	}
+	if err := updateBuiltinConfigValue(constants.ConfigKeyLogOperation, setting.EnableOperationLog); err != nil {
+		return err
+	}
+	return updateBuiltinConfigValue(constants.ConfigKeyLogLogin, setting.EnableLoginLog)
+}
 
-	var existing models.SystemSetting
-	err := global.DB.First(&existing).Error
+// updateBuiltinConfigValue 更新内置键的值（键由迁移保证存在；不存在时补建，防御老库未迁移场景）
+func updateBuiltinConfigValue(key string, value int) error {
+	var config models.SystemConfig
+	err := global.DB.Where("config_key = ?", key).First(&config).Error
 	if err != nil {
-		setting.ID = 0 // 确保是新记录
-		if err := global.DB.Create(setting).Error; err != nil {
-			return err
+		// 键不存在：按内置键补建（与 EnsureBuiltinConfigs 的默认一致）
+		now := models.LocalTime(time.Now())
+		config = models.SystemConfig{
+			ConfigKey:   key,
+			ConfigValue: strconv.Itoa(value),
+			BuiltIn:     true,
+			CreatedAt:   now,
+			UpdatedAt:   now,
 		}
-		s.invalidateSettingCache()
+		if createErr := global.DB.Create(&config).Error; createErr != nil {
+			return createErr
+		}
+		invalidateConfigCache()
 		return nil
 	}
-
-	setting.ID = existing.ID
-	setting.CreatedAt = existing.CreatedAt
-	if err := global.DB.Model(&existing).Updates(map[string]interface{}{
-		"enable_operation_log": setting.EnableOperationLog,
-		"enable_login_log":     setting.EnableLoginLog,
-		"updated_at":           time.Now(),
+	if err := global.DB.Model(&config).Updates(map[string]interface{}{
+		"config_value": strconv.Itoa(value),
+		"updated_at":   time.Now(),
 	}).Error; err != nil {
 		return err
 	}
-	s.invalidateSettingCache()
+	invalidateConfigCache()
 	return nil
 }
 
 // IsOperationLogEnabled 检查操作日志是否开启
 func (s *SystemSettingService) IsOperationLogEnabled() bool {
-	setting, err := s.GetSetting()
-	if err != nil {
-		return false // 默认关闭
-	}
-	return setting.EnableOperationLog == 1
+	return configSvc.GetBoolConfig(constants.ConfigKeyLogOperation)
 }
 
 // IsLoginLogEnabled 检查登录日志是否开启
 func (s *SystemSettingService) IsLoginLogEnabled() bool {
-	setting, err := s.GetSetting()
-	if err != nil {
-		return false // 默认关闭
-	}
-	return setting.EnableLoginLog == 1
+	return configSvc.GetBoolConfig(constants.ConfigKeyLogLogin)
 }

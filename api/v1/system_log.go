@@ -1,8 +1,10 @@
 package v1
 
 import (
+	"go-vue-admin/models/constants"
 	"go-vue-admin/models/res"
 	"go-vue-admin/util"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 )
@@ -139,19 +141,83 @@ func (a *SystemLogApi) DeleteLoginLog(c *gin.Context) {
 	res.Success(c, nil)
 }
 
+// BatchDeleteLogsReq 批量删除日志请求参数
+type BatchDeleteLogsReq struct {
+	IDs []uint `json:"ids" binding:"required,min=1"`
+}
+
+// BatchDeleteOperationLogs
+// @Tags 系统管理-日志
+// @Summary 批量删除操作日志
+// @Description 按ID列表批量删除操作日志（全部存在才执行，任一缺失整体不删）
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param data body BatchDeleteLogsReq true "日志ID列表"
+// @Success 200 {object} res.Response "删除成功"
+// @Failure 400 {object} res.Response "请求参数错误"
+// @Router /api/v1/system/operation-logs/batch [delete]
+func (a *SystemLogApi) BatchDeleteOperationLogs(c *gin.Context) {
+	var req BatchDeleteLogsReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		res.ValidationError(c, err)
+		return
+	}
+
+	if err := systemLogService.BatchDeleteOperationLogs(req.IDs); err != nil {
+		res.Error(c, err)
+		return
+	}
+
+	res.Success(c, nil)
+}
+
+// BatchDeleteLoginLogs
+// @Tags 系统管理-日志
+// @Summary 批量删除登录日志
+// @Description 按ID列表批量删除登录日志（全部存在才执行，任一缺失整体不删）
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param data body BatchDeleteLogsReq true "日志ID列表"
+// @Success 200 {object} res.Response "删除成功"
+// @Failure 400 {object} res.Response "请求参数错误"
+// @Router /api/v1/system/login-logs/batch [delete]
+func (a *SystemLogApi) BatchDeleteLoginLogs(c *gin.Context) {
+	var req BatchDeleteLogsReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		res.ValidationError(c, err)
+		return
+	}
+
+	if err := systemLogService.BatchDeleteLoginLogs(req.IDs); err != nil {
+		res.Error(c, err)
+		return
+	}
+
+	res.Success(c, nil)
+}
+
 // ClearOperationLog
 // @Tags 系统管理-日志
 // @Summary 清空操作日志
-// @Description 按保留天数清理操作日志（默认保留30天，days=0时清空所有）
+// @Description 按保留天数清理操作日志（默认保留天数取参数配置 sys.log.retentionDays，days=0时清空所有）
 // @Produce json
 // @Security BearerAuth
-// @Param days query int false "保留最近多少天的日志，默认30"
+// @Param days query int false "保留最近多少天的日志，默认取参数配置 sys.log.retentionDays"
 // @Success 200 {object} res.Response "清空成功"
 // @Router /api/v1/system/operation-logs [delete]
 func (a *SystemLogApi) ClearOperationLog(c *gin.Context) {
-	days := util.StringToInt(c.DefaultQuery("days", "30"))
-	if days < 0 {
-		days = 30
+	// 默认保留天数读参数配置 sys.log.retentionDays；
+	// days 解析失败/负数回退默认（StringToInt 失败得 0 = 清空全部，危险），仅显式 days=0 才清空
+	defaultDays := systemConfigService.GetIntConfigClamped(constants.ConfigKeyLogRetentionDays, 30,
+		constants.BuiltinConfigValueRules[constants.ConfigKeyLogRetentionDays].Min,
+		constants.BuiltinConfigValueRules[constants.ConfigKeyLogRetentionDays].Max)
+	days := defaultDays
+	if raw := c.Query("days"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			days = n
+		}
 	}
 	if err := systemLogService.ClearOperationLog(days); err != nil {
 		res.Error(c, err)
@@ -164,16 +230,23 @@ func (a *SystemLogApi) ClearOperationLog(c *gin.Context) {
 // ClearLoginLog
 // @Tags 系统管理-日志
 // @Summary 清空登录日志
-// @Description 按保留天数清理登录日志（默认保留30天，days=0时清空所有）
+// @Description 按保留天数清理登录日志（默认保留天数取参数配置 sys.log.retentionDays，days=0时清空所有）
 // @Produce json
 // @Security BearerAuth
-// @Param days query int false "保留最近多少天的日志，默认30"
+// @Param days query int false "保留最近多少天的日志，默认取参数配置 sys.log.retentionDays"
 // @Success 200 {object} res.Response "清空成功"
 // @Router /api/v1/system/login-logs [delete]
 func (a *SystemLogApi) ClearLoginLog(c *gin.Context) {
-	days := util.StringToInt(c.DefaultQuery("days", "30"))
-	if days < 0 {
-		days = 30
+	// 默认保留天数读参数配置 sys.log.retentionDays；
+	// days 解析失败/负数回退默认（StringToInt 失败得 0 = 清空全部，危险），仅显式 days=0 才清空
+	defaultDays := systemConfigService.GetIntConfigClamped(constants.ConfigKeyLogRetentionDays, 30,
+		constants.BuiltinConfigValueRules[constants.ConfigKeyLogRetentionDays].Min,
+		constants.BuiltinConfigValueRules[constants.ConfigKeyLogRetentionDays].Max)
+	days := defaultDays
+	if raw := c.Query("days"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
+			days = n
+		}
 	}
 	if err := systemLogService.ClearLoginLog(days); err != nil {
 		res.Error(c, err)

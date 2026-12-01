@@ -160,6 +160,8 @@ func (a *SystemUserApi) RefreshToken(c *gin.Context) {
 			global.Log.Errorf("将旧refreshToken加入黑名单失败: %v", err)
 		}
 	}
+	// 旋转会话：删除旧 jti 的会话记录
+	systemOnlineService.DeleteSessionByJTI(claims.RegisteredClaims.ID)
 
 	baseClaims := util.CustomClaims{
 		UserID:          user.ID,
@@ -174,11 +176,18 @@ func (a *SystemUserApi) RefreshToken(c *gin.Context) {
 		return
 	}
 	refreshClaims := j.CreateRefreshClaims(baseClaims)
+	// 新会话 jti（写入 refreshToken 的 jti claim）
+	refreshClaims.RegisteredClaims.ID = util.GenerateUUID()
 	newRefreshToken, err := j.CreateToken(refreshClaims)
 	if err != nil {
 		res.FailWithMessage(c, res.ErrorCodeInternalServer, "token生成失败: "+err.Error())
 		return
 	}
+	// 写入新会话记录（best-effort）
+	systemOnlineService.CreateSession(refreshClaims.RegisteredClaims.ID, user.ID, user.Username, c.ClientIP(), c.Request.UserAgent(), refreshClaims.ExpiresAt.Time)
+
+	// 补记操作日志：refresh-token 不在操作日志中间件覆盖内（频率高，内容从简）
+	middleware.RecordAuthOperationLog(c, user.ID, user.Username, "/api/v1/system/refresh-token", 1, "")
 
 	res.Success(c, map[string]interface{}{
 		"token":            newAccessToken,
@@ -440,6 +449,91 @@ func (a *SystemUserApi) DeleteUser(c *gin.Context) {
 	}
 
 	if err := systemUserService.DeleteUser(id); err != nil {
+		res.Error(c, err)
+		return
+	}
+
+	res.Success(c, nil)
+}
+
+// UnlockUser
+// @Tags 系统管理-用户
+// @Summary 解锁用户账户
+// @Description 清零指定用户的连续登录失败计数与锁定状态（管理员解锁被锁定的账户）
+// @Produce json
+// @Security BearerAuth
+// @Param id path int true "用户ID"
+// @Success 200 {object} res.Response "解锁成功"
+// @Failure 400 {object} res.Response "请求参数错误"
+// @Failure 401 {object} res.Response "未登录或token过期"
+// @Failure 404 {object} res.Response "用户不存在"
+// @Router /api/v1/system/users/{id}/unlock [put]
+func (a *SystemUserApi) UnlockUser(c *gin.Context) {
+	id := util.StringToUint(c.Param("id"))
+	if id == 0 {
+		res.Fail(c, res.ErrorCodeParamInvalid)
+		return
+	}
+
+	if err := systemUserService.UnlockUser(id); err != nil {
+		res.Error(c, err)
+		return
+	}
+
+	res.Success(c, nil)
+}
+
+// BatchDeleteUsers
+// @Tags 系统管理-用户
+// @Summary 批量删除用户
+// @Description 批量软删除用户（全部校验通过才执行，任一失败整体不删）；禁止删除内置管理员(id=1)、当前登录用户与超级管理员
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param data body models.SystemUserBatchIDsReq true "用户ID列表"
+// @Success 200 {object} res.Response "删除成功"
+// @Failure 400 {object} res.Response "请求参数错误"
+// @Failure 401 {object} res.Response "未登录或token过期"
+// @Router /api/v1/system/users/batch [delete]
+func (a *SystemUserApi) BatchDeleteUsers(c *gin.Context) {
+	var req models.SystemUserBatchIDsReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		res.ValidationError(c, err)
+		return
+	}
+
+	operatorID, _ := c.Get("userId")
+	uid, _ := operatorID.(uint)
+	if err := systemUserService.BatchDeleteUsers(req.IDs, uid); err != nil {
+		res.Error(c, err)
+		return
+	}
+
+	res.Success(c, nil)
+}
+
+// BatchUpdateUserStatus
+// @Tags 系统管理-用户
+// @Summary 批量启用/禁用用户
+// @Description 批量修改用户状态（全部校验通过才执行）；禁用场景禁止操作内置管理员(id=1)与当前登录用户
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param data body models.SystemUserBatchStatusReq true "用户ID列表与目标状态"
+// @Success 200 {object} res.Response "操作成功"
+// @Failure 400 {object} res.Response "请求参数错误"
+// @Failure 401 {object} res.Response "未登录或token过期"
+// @Router /api/v1/system/users/batch-status [put]
+func (a *SystemUserApi) BatchUpdateUserStatus(c *gin.Context) {
+	var req models.SystemUserBatchStatusReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		res.ValidationError(c, err)
+		return
+	}
+
+	operatorID, _ := c.Get("userId")
+	uid, _ := operatorID.(uint)
+	if err := systemUserService.BatchUpdateUserStatus(req.IDs, req.Status, uid); err != nil {
 		res.Error(c, err)
 		return
 	}

@@ -3,7 +3,9 @@ package middleware
 import (
 	"fmt"
 	"go-vue-admin/conf"
+	"go-vue-admin/models/constants"
 	"go-vue-admin/models/res"
+	v1 "go-vue-admin/services/v1"
 	"net"
 	"strings"
 	"sync"
@@ -130,13 +132,17 @@ func getRealIP(c *gin.Context) string {
 }
 
 // CaptchaRateLimit 验证码限流中间件
-// 限制每个IP每分钟最多20次，防止刷量挤占验证码存储并消耗图片生成资源
+// 阈值读参数配置 sys.rateLimit.captcha（请求时取值，改配置即时生效，无需重建限流器），
+// 防止刷量挤占验证码存储并消耗图片生成资源
 func CaptchaRateLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ip := getRealIP(c)
 		key := fmt.Sprintf("captcha:%s", ip)
 
-		if !loginLimiter.Allow(key, 20, time.Minute) {
+		limit := (&v1.SystemConfigService{}).GetIntConfigClamped(constants.ConfigKeyRateLimitCaptcha, 20,
+			constants.BuiltinConfigValueRules[constants.ConfigKeyRateLimitCaptcha].Min,
+			constants.BuiltinConfigValueRules[constants.ConfigKeyRateLimitCaptcha].Max)
+		if !loginLimiter.Allow(key, limit, time.Minute) {
 			res.FailWithMessage(c, res.ErrorCodeTooManyRequests, "验证码获取过于频繁，请稍后再试")
 			c.Abort()
 			return
@@ -147,13 +153,16 @@ func CaptchaRateLimit() gin.HandlerFunc {
 }
 
 // LoginRateLimit 登录限流中间件
-// 限制每个IP每分钟最多5次登录尝试
+// 阈值读参数配置 sys.rateLimit.login（请求时取值），登录与刷新接口共享该窗口
 func LoginRateLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ip := getRealIP(c)
 		key := fmt.Sprintf("login:%s", ip)
 
-		if !loginLimiter.Allow(key, 5, time.Minute) {
+		limit := (&v1.SystemConfigService{}).GetIntConfigClamped(constants.ConfigKeyRateLimitLogin, 5,
+			constants.BuiltinConfigValueRules[constants.ConfigKeyRateLimitLogin].Min,
+			constants.BuiltinConfigValueRules[constants.ConfigKeyRateLimitLogin].Max)
+		if !loginLimiter.Allow(key, limit, time.Minute) {
 			res.FailWithMessage(c, res.ErrorCodeTooManyRequests, "登录尝试次数过多，请稍后再试")
 			c.Abort()
 			return

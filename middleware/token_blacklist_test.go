@@ -215,9 +215,8 @@ func TestCleanupExpired(t *testing.T) {
 	}
 }
 
-func TestAddUserToBlacklist(t *testing.T) {
+func TestInvalidateUserTokens(t *testing.T) {
 	db := setupBlacklistDB(t)
-	tb := &TokenBlacklist{}
 
 	// 建用户表并插入一个密码版本为 0 的用户
 	if err := db.AutoMigrate(&models.SystemUser{}); err != nil {
@@ -231,7 +230,7 @@ func TestAddUserToBlacklist(t *testing.T) {
 	// 先给该用户留一条黑名单记录，验证踢出后会顺带清理
 	insertBlacklist(t, "old-token", "access", user.ID, time.Now().Add(time.Hour))
 
-	if err := tb.AddUserToBlacklist(user.ID); err != nil {
+	if err := InvalidateUserTokens(user.ID); err != nil {
 		t.Fatalf("踢人下线失败: %v", err)
 	}
 
@@ -248,15 +247,38 @@ func TestAddUserToBlacklist(t *testing.T) {
 	}
 }
 
-func TestAddUserToBlacklistNotExist(t *testing.T) {
+func TestInvalidateUserTokensNotExist(t *testing.T) {
 	db := setupBlacklistDB(t)
-	tb := &TokenBlacklist{}
 
 	if err := db.AutoMigrate(&models.SystemUser{}); err != nil {
 		t.Fatalf("AutoMigrate失败: %v", err)
 	}
 	// 用户不存在时不应报错（仅告警），保持幂等可重入
-	if err := tb.AddUserToBlacklist(999999); err != nil {
+	if err := InvalidateUserTokens(999999); err != nil {
 		t.Errorf("踢不存在用户不应报错: %v", err)
+	}
+}
+
+func TestInvalidateUserTokensWithoutBlacklistTable(t *testing.T) {
+	// 黑名单表未就绪（blacklistTableReady=false）时踢人仍应生效：
+	// 主操作是递增 system_user.password_version，与黑名单表无关
+	db := setupBlacklistDB(t)
+	blacklistTableReady.Store(false)
+
+	if err := db.AutoMigrate(&models.SystemUser{}); err != nil {
+		t.Fatalf("AutoMigrate失败: %v", err)
+	}
+	user := models.SystemUser{Username: "kick_no_table", Password: "x", PasswordVersion: 0}
+	if err := db.Create(&user).Error; err != nil {
+		t.Fatalf("创建用户失败: %v", err)
+	}
+
+	if err := InvalidateUserTokens(user.ID); err != nil {
+		t.Fatalf("黑名单表未就绪时踢人不应报错: %v", err)
+	}
+	var version int
+	db.Raw("SELECT password_version FROM system_user WHERE id = ?", user.ID).Scan(&version)
+	if version != 1 {
+		t.Errorf("password_version = %d, 期望 1", version)
 	}
 }

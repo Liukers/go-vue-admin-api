@@ -1,0 +1,67 @@
+package v1
+
+import (
+	"testing"
+
+	"github.com/gin-gonic/gin"
+)
+
+// TestInitRouterNoConflict 路由注册冒烟测试：
+// 新增的静态段路由（/users/batch、/users/batch-status、/online-users 等）
+// 与既有参数路由（/users/:id 等）共存时 Gin 不得 panic
+func TestInitRouterNoConflict(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+
+	defer func() {
+		if rec := recover(); rec != nil {
+			t.Fatalf("路由注册冲突 panic: %v", rec)
+		}
+	}()
+	InitRouter(r)
+
+	// 抽查关键路由已注册
+	want := map[string]bool{
+		"PUT /api/v1/system/users/:id/unlock":        false,
+		"DELETE /api/v1/system/users/batch":          false,
+		"PUT /api/v1/system/users/batch-status":      false,
+		"GET /api/v1/system/online-users":            false,
+		"DELETE /api/v1/system/online-users/:id":     false,
+		"POST /api/v1/system/upload":                 false,
+		"DELETE /api/v1/system/operation-logs/batch": false,
+		"DELETE /api/v1/system/login-logs/batch":     false,
+		"GET /api/v1/system/configs":                 false,
+		"POST /api/v1/system/configs":                false,
+		"PUT /api/v1/system/configs/:id":             false,
+		"DELETE /api/v1/system/configs/:id":          false,
+		"GET /api/v1/system/configs/key/:key":        false,
+		"GET /api/v1/system/configs/values":          false,
+		"PUT /api/v1/system/configs/key/:key":        false,
+		"GET /api/v1/system/dict-types":              false,
+		"POST /api/v1/system/dict-types":             false,
+		"PUT /api/v1/system/dict-types/:id":          false,
+		"DELETE /api/v1/system/dict-types/:id":       false,
+		"GET /api/v1/system/dict-data":               false,
+		"POST /api/v1/system/dict-data":              false,
+		"PUT /api/v1/system/dict-data/:id":           false,
+		"DELETE /api/v1/system/dict-data/:id":        false,
+		"GET /api/v1/system/dicts/:type":             false,
+		"GET /api/v1/system/monitor/server":          false,
+		"GET /api/v1/demo/articles":                  false,
+		"GET /api/v1/demo/articles/:id":              false,
+		"POST /api/v1/demo/articles":                 false,
+		"PUT /api/v1/demo/articles/:id":              false,
+		"DELETE /api/v1/demo/articles/:id":           false,
+	}
+	for _, ri := range r.Routes() {
+		key := ri.Method + " " + ri.Path
+		if _, ok := want[key]; ok {
+			want[key] = true
+		}
+	}
+	for key, found := range want {
+		if !found {
+			t.Errorf("路由未注册: %s", key)
+		}
+	}
+}

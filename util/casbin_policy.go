@@ -5,6 +5,7 @@ import (
 	"go-vue-admin/global"
 	"go-vue-admin/models"
 	"go-vue-admin/models/constants"
+	"strings"
 
 	"github.com/casbin/casbin/v2"
 )
@@ -15,6 +16,14 @@ var baseRolePolicies = [][2]string{
 	{"/api/v1/system/users/info", "GET"},
 	{"/api/v1/system/users/profile", "PUT"},
 	{"/api/v1/system/users/password", "PUT"},
+	// 文件上传为基础能力（头像等），所有认证角色可用
+	{"/api/v1/system/upload", "POST"},
+	// 运行时按键读配置为基础能力（前端任意页面都可能读配置），所有认证角色可用
+	{"/api/v1/system/configs/key/:key", "GET"},
+	{"/api/v1/system/configs/values", "GET"},
+	// 运行时字典查询同为全员基础能力：字典是展示枚举（非敏感数据，
+	// 与 config 不同——config 可能有敏感值故限 sys. 前缀，字典无此顾虑）
+	{"/api/v1/system/dicts/:type", "GET"},
 	// 只读支撑端点：用户表单的角色下拉、角色分配弹窗、菜单管理页
 	// （keyMatch2 为锚定匹配，/roles 不覆盖这些子路径，需显式声明）
 	{"/api/v1/system/roles/options", "GET"},
@@ -57,6 +66,8 @@ func SyncRoleCasbinPolicies(e *casbin.SyncedEnforcer, roleID uint) error {
 	}
 
 	// 角色菜单/按钮声明的接口权限（仅启用状态的菜单产生策略，与前端 perms 判定一致）
+	// api_path 支持逗号分隔的多个路径（同一权限点复用到多个接口，如批量操作端点），
+	// 逐路径生成策略
 	var menus []models.SystemMenu
 	if err := global.DB.Model(&models.SystemMenu{}).
 		Joins("JOIN system_role_menu ON system_role_menu.menu_id = system_menu.id").
@@ -65,8 +76,14 @@ func SyncRoleCasbinPolicies(e *casbin.SyncedEnforcer, roleID uint) error {
 		return fmt.Errorf("查询角色 %d 菜单失败: %v", roleID, err)
 	}
 	for _, menu := range menus {
-		if _, err := e.AddPolicy(roleKey, menu.ApiPath, menu.Method); err != nil {
-			global.Log.Errorf("添加策略失败 [%s %s %s]: %v", roleKey, menu.ApiPath, menu.Method, err)
+		for _, apiPath := range strings.Split(menu.ApiPath, ",") {
+			apiPath = strings.TrimSpace(apiPath)
+			if apiPath == "" {
+				continue
+			}
+			if _, err := e.AddPolicy(roleKey, apiPath, menu.Method); err != nil {
+				global.Log.Errorf("添加策略失败 [%s %s %s]: %v", roleKey, apiPath, menu.Method, err)
+			}
 		}
 	}
 	return nil

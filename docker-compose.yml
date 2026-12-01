@@ -1,0 +1,62 @@
+# Go-Vue-Admin 全栈一键部署（API + UI + MySQL）
+# 前提：go-vue-admin-api 与 go-vue-admin-ui 两仓并列 clone（ui 构建上下文为 ../go-vue-admin-ui）
+# 使用：cp .env.example .env → 修改 .env 中的密钥 → docker compose up -d
+
+services:
+  mysql:
+    image: mysql:8
+    container_name: govue-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: go-vue-admin # 首次启动自动建库
+      TZ: Asia/Shanghai
+    # 服务端统一 utf8mb4（与应用 DSN 的 charset 一致）
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p$$MYSQL_ROOT_PASSWORD"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    # 不暴露宿主端口（仅 compose 内网访问）；如需从宿主机连库，自行加 ports
+    networks: [govue]
+    restart: unless-stopped
+
+  api:
+    build: .
+    container_name: govue-api
+    environment:
+      # entrypoint 用这两个变量经 envsubst 生成 setting.yaml（见 setting.docker.yaml）
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      JWT_SIGNING_KEY: ${JWT_SIGNING_KEY}
+      TZ: Asia/Shanghai
+    depends_on:
+      mysql:
+        condition: service_healthy # 等 MySQL 就绪后再跑迁移（entrypoint 先 ./app -db）
+    ports:
+      - "${API_PORT:-8080}:8080"
+    volumes:
+      - uploads-data:/app/uploads # 用户上传文件（头像等），必须持久化
+      - logs-data:/app/logs       # 日志按日轮转文件
+    networks: [govue]
+    restart: unless-stopped
+
+  ui:
+    build: ../go-vue-admin-ui # UI 仓 Dockerfile（node 构建 + nginx 托管，反代 /api/ 与 /uploads/ 到 api:8080）
+    container_name: govue-ui
+    depends_on:
+      - api
+    ports:
+      - "${UI_PORT:-8088}:80" # 默认 8088 避免与常见 80 占用冲突，可在 .env 改
+    networks: [govue]
+    restart: unless-stopped
+
+volumes:
+  mysql-data:   # MySQL 数据
+  uploads-data: # 上传文件
+  logs-data:    # 应用日志
+
+networks:
+  govue:
+    driver: bridge
