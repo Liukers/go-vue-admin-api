@@ -284,3 +284,61 @@ func TestUnlockUserIdempotent(t *testing.T) {
 		t.Errorf("解锁未锁定用户应幂等成功: %v", err)
 	}
 }
+
+func TestMenuToRouteShowLink(t *testing.T) {
+	s := &SystemUserService{}
+
+	// visible=1（显示）→ showLink=true
+	route := s.menuToRoute(map[string]interface{}{
+		"menuType": 2, "path": "/system/user", "menuName": "用户管理", "icon": "", "component": "x", "visible": 1,
+	}, "admin")
+	meta := route["meta"].(map[string]interface{})
+	if meta["showLink"] != true {
+		t.Errorf("visible=1 showLink = %v, 期望 true", meta["showLink"])
+	}
+
+	// visible=2（隐藏）→ showLink=false（路由仍生成，可 URL 直达）
+	route = s.menuToRoute(map[string]interface{}{
+		"menuType": 2, "path": "/system/hidden", "menuName": "隐藏页", "icon": "", "component": "x", "visible": 2,
+	}, "admin")
+	if route == nil {
+		t.Fatal("隐藏菜单仍应生成路由")
+	}
+	meta = route["meta"].(map[string]interface{})
+	if meta["showLink"] != false {
+		t.Errorf("visible=2 showLink = %v, 期望 false", meta["showLink"])
+	}
+}
+
+func TestCasbinSyncFailureReturnsError(t *testing.T) {
+	setupBatchDB(t)
+	if err := global.DB.AutoMigrate(&models.SystemMenu{}, &models.SystemRoleMenu{}); err != nil {
+		t.Fatalf("AutoMigrate失败: %v", err)
+	}
+	// global.Casbin 为 nil：单角色同步与全量重建重试都必然失败
+	old := global.Casbin
+	global.Casbin = nil
+	t.Cleanup(func() { global.Casbin = old })
+
+	s := &SystemRoleService{}
+
+	// 建一个非 admin 角色 + 一个菜单，SetRoleMenus 走到策略同步阶段
+	var userRole models.SystemRole
+	global.DB.Where("role_code = ?", "user").First(&userRole)
+	menu := models.SystemMenu{MenuName: "测试菜单", MenuType: 2, Path: "/t", Status: 1, Visible: 1}
+	if err := global.DB.Create(&menu).Error; err != nil {
+		t.Fatalf("创建菜单失败: %v", err)
+	}
+
+	err := s.SetRoleMenus(&SetRoleMenusReq{RoleID: userRole.ID, MenuIDs: []uint{menu.ID}})
+	assertAppErrCode(t, err, res.ErrorCodeInternalServer)
+
+	// UpdateMenu：菜单已关联角色（上一步 SetRoleMenus 写入），策略同步失败同样报错
+	menu.Perm = "t:view"
+	err = s.UpdateMenu(&menu)
+	assertAppErrCode(t, err, res.ErrorCodeInternalServer)
+
+	// DeleteMenu 的策略同步失败同样报错（口径统一）
+	err = s.DeleteMenu(menu.ID)
+	assertAppErrCode(t, err, res.ErrorCodeInternalServer)
+}

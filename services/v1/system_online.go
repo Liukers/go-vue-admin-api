@@ -13,11 +13,30 @@ import (
 // SystemOnlineService 在线用户会话服务
 type SystemOnlineService struct{}
 
-// CreateSession 登录/刷新签发 refreshToken 时写入会话记录（best-effort：
-// 写库失败不影响登录主流程，仅意味着该会话不出现在在线列表、无法被单独踢出）
-func (s *SystemOnlineService) CreateSession(jti string, userID uint, username, ip, userAgent string, expiresAt time.Time) {
+// CreateSession 登录签发 refreshToken 时写入会话记录。
+// 必须返回 error：会话表同时是 RT 白名单，插入失败会让新 RT"出生即死"，
+// 调用方必须中止登录而不是把无法刷新的 RT 发给用户
+func (s *SystemOnlineService) CreateSession(jti string, userID uint, username, ip, userAgent string, expiresAt time.Time) error {
+	return global.DB.Transaction(func(tx *gorm.DB) error {
+		return insertSessionReplacingDevice(tx, newSession(jti, userID, username, ip, userAgent, expiresAt))
+	})
+}
+
+// RotateSessionTx 在调用方事务内完成会话旋转：删除旧 jti 会话 + 插入新会话
+// （含同设备顶替）。与拉黑旧 RT 放在同一事务中，任一步失败整体回滚，
+// 旧 RT 未被消费、旧会话仍在，用户可直接重试，不会产生半状态
+func (s *SystemOnlineService) RotateSessionTx(tx *gorm.DB, oldJTI, newJTI string, userID uint, username, ip, userAgent string, expiresAt time.Time) error {
+	if oldJTI != "" {
+		if err := tx.Where("jti = ?", oldJTI).Delete(&models.SystemLoginSession{}).Error; err != nil {
+			return err
+		}
+	}
+	return insertSessionReplacingDevice(tx, newSession(newJTI, userID, username, ip, userAgent, expiresAt))
+}
+
+func newSession(jti string, userID uint, username, ip, userAgent string, expiresAt time.Time) models.SystemLoginSession {
 	now := models.LocalTime(time.Now())
-	session := models.SystemLoginSession{
+	return models.SystemLoginSession{
 		JTI:       jti,
 		UserID:    userID,
 		Username:  username,
@@ -28,19 +47,29 @@ func (s *SystemOnlineService) CreateSession(jti string, userID uint, username, i
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	// 同设备（同用户+同IP+同UA）重新登录时顶替旧会话而非新增：
-	// 反复登录（不关浏览器重登、脚本多次登录）若每次都插新行，
-	// "有效但已废弃"的会话会无限累积，在线列表无法反映真实的设备数。
-	// 先删后插放同一事务，避免删了旧会话却插入失败导致该设备会话丢失
-	if err := global.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("user_id = ? AND ip = ? AND user_agent = ?", userID, ip, userAgent).
-			Delete(&models.SystemLoginSession{}).Error; err != nil {
-			return err
-		}
-		return tx.Create(&session).Error
-	}); err != nil {
-		global.Log.Errorf("写入登录会话失败(user=%s): %v", username, err)
+}
+
+// insertSessionReplacingDevice 同设备（同用户+同IP+同UA）重新登录时顶替旧会话
+// 而非新增，避免废弃会话无限累积；先删后插在同一事务内，失败整体回滚
+func insertSessionReplacingDevice(tx *gorm.DB, session models.SystemLoginSession) error {
+	if err := tx.Where("user_id = ? AND ip = ? AND user_agent = ?",
+		session.UserID, session.IP, session.UserAgent).
+		Delete(&models.SystemLoginSession{}).Error; err != nil {
+		return err
 	}
+	return tx.Create(&session).Error
+}
+
+// SessionExistsByJTI 检查会话是否存在（refresh-token 端点的 RT 白名单校验：
+// 会话表升级为白名单语义——旋转/登出/顶替删行后，旧 refreshToken 即使签名
+// 有效、未被拉黑也一律拒绝，从根上解决"废弃凭证仍可用"问题）
+func (s *SystemOnlineService) SessionExistsByJTI(jti string) (bool, error) {
+	var count int64
+	if err := global.DB.Model(&models.SystemLoginSession{}).
+		Where("jti = ?", jti).Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
 }
 
 // DeleteSessionByJTI 登出/旋转时按 jti 删除会话记录

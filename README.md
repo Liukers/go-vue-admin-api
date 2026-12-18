@@ -64,7 +64,7 @@ flowchart LR
 - ✅ 批量操作（用户批量删除/启停用、日志批量删除）
 - ✅ 文件上传（头像等图片，类型/大小白名单可配置，危险扩展名硬性拦截）
 - ✅ 通用参数配置（11 个内置运营参数 + 值校验规则 + 系统设置可视化表单）
-- ✅ 数据字典（5 个内置字典 + 自定义字典示范 + 运行时字典查询，供前端 useDict）
+- ✅ 数据字典（6 个内置字典 + 自定义字典示范 + 运行时字典查询，供前端 useDict）
 - ✅ 服务监控（CPU/内存/多磁盘/Go 运行时/DB 连接池/负载/网络/进程，单项采集失败自动降级）
 - ✅ 示例业务模块（文章管理完整 CRUD，二次开发参考实现）
 - ✅ 单元测试覆盖核心链路（`make test`，基于 sqlite 内存库，无需 MySQL）
@@ -267,7 +267,7 @@ docker compose up -d
 
 # 3. 访问
 # 前端: http://localhost:8088 （默认账号 admin / admin123）
-# API:  http://localhost:8080 （Swagger: /swagger/index.html）
+# API:  http://localhost:8080 （Swagger: /swagger/index.html；仅绑定 127.0.0.1 本机可达，外部流量经 UI 容器 nginx 反代）
 ```
 
 **常用命令**：

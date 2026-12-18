@@ -108,27 +108,50 @@ func getRealIP(c *gin.Context) string {
 		ip = host
 	}
 
-	// 只有显式配置信任代理时才读取 X-Forwarded-For / X-Real-Ip
-	// 生产环境使用反向代理时，应在 setting.yaml 中设置 system.trust-proxy: true
-	if conf.GetConfig().System.TrustProxy {
+	// 采纳转发头需同时满足两个条件，缺一不可：
+	// 1. 配置 system.trust-proxy: true（显式声明部署在反向代理之后）
+	// 2. 直连对端（RemoteAddr）本身是可信代理（环回/私网/链路本地网段）——
+	//    公网直连客户端自带的 XFF 是伪造的，采纳它可以让攻击者每次请求
+	//    换一个"IP"绕过登录限流
+	if conf.GetConfig().System.TrustProxy && isTrustedProxyAddr(ip) {
 		xff := c.Request.Header.Get("X-Forwarded-For")
 		if xff != "" {
-			// 取第一个IP（最原始的客户端IP）
+			// 从右往左遍历 XFF：$proxy_add_x_forwarded_for 会把真实对端 IP
+			// 追加到链尾，左侧都是客户端可伪造的部分。跳过可信代理，
+			// 第一个非可信 IP 才是可信代理亲眼看到的客户端 IP（Gin 标准语义）
 			ips := strings.Split(xff, ",")
-			if len(ips) > 0 {
-				trimmed := strings.TrimSpace(ips[0])
-				if net.ParseIP(trimmed) != nil {
+			for i := len(ips) - 1; i >= 0; i-- {
+				trimmed := strings.TrimSpace(ips[i])
+				parsed := net.ParseIP(trimmed)
+				if parsed == nil {
+					continue
+				}
+				if !isTrustedProxyAddr(trimmed) {
 					return trimmed
 				}
 			}
 		}
-		xri := c.Request.Header.Get("X-Real-Ip")
-		if xri != "" && net.ParseIP(xri) != nil {
-			return xri
+		// XFF 缺省时回退 X-Real-IP（nginx 单跳反代常见配置）
+		if xff == "" {
+			xri := strings.TrimSpace(c.Request.Header.Get("X-Real-Ip"))
+			if xri != "" && net.ParseIP(xri) != nil && !isTrustedProxyAddr(xri) {
+				return xri
+			}
 		}
 	}
 
 	return ip
+}
+
+// isTrustedProxyAddr 判断直连对端是否为可信代理（环回/私网/链路本地网段）。
+// 反向代理（nginx/traefik/compose 内网）与后端同机或同内网，RemoteAddr
+// 必落在这些网段；公网直连客户端不在此列
+func isTrustedProxyAddr(ipStr string) bool {
+	ip := net.ParseIP(ipStr)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 }
 
 // CaptchaRateLimit 验证码限流中间件

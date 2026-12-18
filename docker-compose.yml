@@ -35,7 +35,10 @@ services:
       mysql:
         condition: service_healthy # 等 MySQL 就绪后再跑迁移（entrypoint 先 ./app -db）
     ports:
-      - "${API_PORT:-8080}:8080"
+      # 仅绑定环回地址：外部流量统一走 ui 容器 nginx 反代，API 不直接暴露。
+      # 这同时是限流防 XFF 伪造的一层保障（直连 API 的伪造 X-Forwarded-For 会被忽略，
+      # 见 middleware/rate_limit.go getRealIP）；调试需直连时改回 "8080:8080"
+      - "127.0.0.1:${API_PORT:-8080}:8080"
     volumes:
       - uploads-data:/app/uploads # 用户上传文件（头像等），必须持久化
       - logs-data:/app/logs       # 日志按日轮转文件

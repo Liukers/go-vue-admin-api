@@ -442,3 +442,33 @@ func TestConfigCacheEpoch(t *testing.T) {
 		t.Errorf("invalidate 后代际 = %d, 期望 %d", configCacheEpoch.Load(), e0+1)
 	}
 }
+
+func TestUpdateConfigBuiltinValueValidation(t *testing.T) {
+	db := setupConfigDB(t)
+	if err := EnsureBuiltinConfigs(db); err != nil {
+		t.Fatalf("迁移失败: %v", err)
+	}
+	s := &SystemConfigService{}
+
+	// 通过通用更新接口写非法内置值 → 被规则表拦截（与设置表单端点同一校验）
+	id := mustConfigID(t, constants.ConfigKeyLoginMaxRetry)
+	assertAppErrCode(t, s.UpdateConfig(id, &models.SystemConfigReq{
+		ConfigValue: "999", ConfigName: "登录失败锁定阈值",
+	}), res.ErrorCodeParamInvalid)
+
+	// 布尔键写非 "1"/"2" → 拒绝
+	id = mustConfigID(t, constants.ConfigKeyLogOperation)
+	assertAppErrCode(t, s.UpdateConfig(id, &models.SystemConfigReq{
+		ConfigValue: "yes", ConfigName: "操作日志开关",
+	}), res.ErrorCodeParamInvalid)
+
+	// 合法值正常更新
+	if err := s.UpdateConfig(mustConfigID(t, constants.ConfigKeyLoginMaxRetry), &models.SystemConfigReq{
+		ConfigValue: "10", ConfigName: "登录失败锁定阈值",
+	}); err != nil {
+		t.Fatalf("合法值更新失败: %v", err)
+	}
+	if v, _ := s.GetConfigValue(constants.ConfigKeyLoginMaxRetry); v != "10" {
+		t.Errorf("更新后值 = %q, 期望 10", v)
+	}
+}

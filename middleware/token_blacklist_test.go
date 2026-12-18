@@ -3,6 +3,7 @@ package middleware
 import (
 	"errors"
 	"io"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"go-vue-admin/models"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/sqlite"
@@ -71,16 +73,25 @@ func TestAddToBlacklistAndCheck(t *testing.T) {
 	setupBlacklistDB(t)
 	tb := &TokenBlacklist{}
 
-	if tb.IsBlacklisted("token-a") {
+	mustBlacklisted := func(token string) bool {
+		t.Helper()
+		got, err := tb.IsBlacklisted(token)
+		if err != nil {
+			t.Fatalf("查询黑名单失败: %v", err)
+		}
+		return got
+	}
+
+	if mustBlacklisted("token-a") {
 		t.Fatal("初始不应命中任何token")
 	}
 
 	expires := time.Now().Add(time.Hour)
 	insertBlacklist(t, "token-a", "access", 0, expires)
-	if !tb.IsBlacklisted("token-a") {
+	if !mustBlacklisted("token-a") {
 		t.Error("加入黑名单后应命中")
 	}
-	if tb.IsBlacklisted("token-b") {
+	if mustBlacklisted("token-b") {
 		t.Error("未加入的token不应命中")
 	}
 }
@@ -89,12 +100,19 @@ func TestIsBlacklistedDBError(t *testing.T) {
 	db := setupBlacklistDB(t)
 	tb := &TokenBlacklist{}
 
-	// 表被删除后查询出错，应放行访问（fail-open 且记录日志），而不是误拒
+	// 表被删除后查询出错：必须返回 error 由调用方 fail-close 拒绝，
+	// 静默放行会让被注销的 token 在故障窗口内复活
 	if err := db.Exec("DROP TABLE token_blacklist").Error; err != nil {
 		t.Fatalf("删表失败: %v", err)
 	}
-	if tb.IsBlacklisted("any-token") {
-		t.Error("查询出错时不应拒绝访问")
+	if _, err := tb.IsBlacklisted("any-token"); err == nil {
+		t.Error("查询出错时应返回 error（fail-close）")
+	}
+
+	// 表未初始化同样返回 error
+	blacklistTableReady.Store(false)
+	if _, err := tb.IsBlacklisted("any-token"); err == nil {
+		t.Error("黑名单表未初始化应返回 error")
 	}
 }
 
@@ -138,14 +156,18 @@ func setupBlacklistMock(t *testing.T) sqlmock.Sqlmock {
 	return mock
 }
 
-func TestAddToBlacklistEmitsMySQLIgnoreInsert(t *testing.T) {
+func TestAddToBlacklistEmitsIdempotentInsert(t *testing.T) {
 	mock := setupBlacklistMock(t)
 	tb := &TokenBlacklist{}
 
+	// GORM Create 默认包事务；OnConflict(DoNothing) 在 MySQL 方言下生成
+	// ON DUPLICATE KEY UPDATE 主键=主键（等价 INSERT IGNORE 的幂等语义）
 	expires := time.Now().Add(time.Hour)
-	mock.ExpectExec("INSERT IGNORE INTO token_blacklist").
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `token_blacklist` .+ ON DUPLICATE KEY UPDATE").
 		WithArgs("tok-a", "access", uint(0), expires).
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
 
 	if err := tb.AddToBlacklist("tok-a", expires); err != nil {
 		t.Fatalf("AddToBlacklist 失败: %v", err)
@@ -155,22 +177,26 @@ func TestAddToBlacklistEmitsMySQLIgnoreInsert(t *testing.T) {
 	}
 }
 
-func TestAddToBlacklistWithTypeEmitsMySQLIgnoreInsert(t *testing.T) {
+func TestAddToBlacklistWithTypeEmitsIdempotentInsert(t *testing.T) {
 	mock := setupBlacklistMock(t)
 	tb := &TokenBlacklist{}
 
 	expires := time.Now().Add(2 * time.Hour)
-	mock.ExpectExec("INSERT IGNORE INTO token_blacklist").
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `token_blacklist` .+ ON DUPLICATE KEY UPDATE").
 		WithArgs("tok-r", "refresh", uint(7), expires).
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
 
 	if err := tb.AddToBlacklistWithType("tok-r", "refresh", 7, expires); err != nil {
 		t.Fatalf("AddToBlacklistWithType 失败: %v", err)
 	}
 	// 空 tokenType 应回落为 access
-	mock.ExpectExec("INSERT IGNORE INTO token_blacklist").
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `token_blacklist` .+ ON DUPLICATE KEY UPDATE").
 		WithArgs("tok-default", "access", uint(0), expires).
 		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
 	if err := tb.AddToBlacklistWithType("tok-default", "", 0, expires); err != nil {
 		t.Fatalf("空tokenType应回落为access, 实际: %v", err)
 	}
@@ -183,8 +209,10 @@ func TestAddToBlacklistPropagatesDBError(t *testing.T) {
 	mock := setupBlacklistMock(t)
 	tb := &TokenBlacklist{}
 
-	mock.ExpectExec("INSERT IGNORE INTO token_blacklist").
+	mock.ExpectBegin()
+	mock.ExpectExec("INSERT INTO `token_blacklist`").
 		WillReturnError(errors.New("db connection lost"))
+	mock.ExpectRollback()
 
 	if err := tb.AddToBlacklist("tok-err", time.Now()); err == nil {
 		t.Error("数据库错误应向上传播")
@@ -207,10 +235,10 @@ func TestCleanupExpired(t *testing.T) {
 		t.Fatalf("清理失败: %v", err)
 	}
 
-	if tb.IsBlacklisted("expired-token") {
+	if got, _ := tb.IsBlacklisted("expired-token"); got {
 		t.Error("超期记录应被清理")
 	}
-	if !tb.IsBlacklisted("fresh-token") {
+	if got, _ := tb.IsBlacklisted("fresh-token"); !got {
 		t.Error("未超期记录不应被清理")
 	}
 }
@@ -280,5 +308,25 @@ func TestInvalidateUserTokensWithoutBlacklistTable(t *testing.T) {
 	db.Raw("SELECT password_version FROM system_user WHERE id = ?", user.ID).Scan(&version)
 	if version != 1 {
 		t.Errorf("password_version = %d, 期望 1", version)
+	}
+}
+
+func TestBlacklistMiddlewareFailClose(t *testing.T) {
+	db := setupBlacklistDB(t)
+
+	// 表被删除（查询故障）→ 中间件必须拒绝（500），不放行
+	if err := db.Exec("DROP TABLE token_blacklist").Error; err != nil {
+		t.Fatalf("删表失败: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("GET", "/api/v1/system/users", nil)
+	c.Request.Header.Set("Authorization", "Bearer some-token")
+
+	TokenBlacklistMiddleware()(c)
+	if !c.IsAborted() {
+		t.Error("黑名单查询故障时中间件应中止请求（fail-close）")
 	}
 }

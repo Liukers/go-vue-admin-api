@@ -341,9 +341,13 @@ func (s *SystemUserService) Login(req *models.SystemUserLoginReq, clientIP, user
 		return nil, res.NewAppErrorWithErr(res.ErrorCodeInternalServer, res.GetErrorMsg(res.ErrorCodeInternalServer), err)
 	}
 
-	// 写入登录会话记录（best-effort，失败不影响登录）
+	// 写入登录会话记录：会话表同时是 RT 白名单，写失败会让新 RT"出生即死"，
+	// 必须中止登录（不计登录成功、不更新登录信息），不能签发无法刷新的 RT
 	sessionSvc := &SystemOnlineService{}
-	sessionSvc.CreateSession(refreshClaims.RegisteredClaims.ID, user.ID, user.Username, clientIP, userAgent, refreshClaims.ExpiresAt.Time)
+	if err := sessionSvc.CreateSession(refreshClaims.RegisteredClaims.ID, user.ID, user.Username, clientIP, userAgent, refreshClaims.ExpiresAt.Time); err != nil {
+		global.Log.Errorf("写入登录会话失败(user=%s): %v", user.Username, err)
+		return nil, res.NewAppErrorWithErr(res.ErrorCodeInternalServer, "登录失败，请重试", err)
+	}
 
 	now := time.Now().Format("2006-01-02 15:04:05")
 	if err := global.DB.Model(&user).Updates(map[string]interface{}{
@@ -686,8 +690,11 @@ func (s *SystemUserService) menuToRoute(menu map[string]interface{}, roleCode st
 		"icon":  icon,
 	}
 
-	// 目录和菜单都显示在侧边栏
-	meta["showLink"] = true
+	// visible=2（隐藏）的菜单不出现在侧边栏，但路由仍注册（可通过 URL 直达），
+	// 与前端 pure-admin 的 showLink 语义一致；buildMenuTreeForRoutes 已把
+	// visible 字段传入路由数据
+	visible, _ := menu["visible"].(int)
+	meta["showLink"] = visible != 2
 
 	meta["roles"] = []string{roleCode}
 

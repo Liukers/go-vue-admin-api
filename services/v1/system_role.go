@@ -190,11 +190,23 @@ func (s *SystemRoleService) SetRoleMenus(req *SetRoleMenusReq) error {
 		return err
 	}
 
-	// 同步更新 Casbin 策略（按角色菜单全量重建，唯一的策略生成入口）
-	if err := util.SyncRoleCasbinPolicies(global.Casbin, req.RoleID); err != nil {
-		global.Log.Errorf("同步角色[%d]的Casbin策略失败: %v", req.RoleID, err)
-	}
+	// 同步更新 Casbin 策略（按角色菜单全量重建，唯一的策略生成入口）。
+	// 同步失败必须让接口报错——菜单已改但权限未生效时返回成功，
+	// 管理员会误以为权限已生效（实际放行/拒绝的都是旧策略）
+	return syncRolePoliciesWithRetry(req.RoleID)
+}
 
+// syncRolePoliciesWithRetry 同步角色 Casbin 策略，失败时先触发一次全量重建重试
+// （单角色同步的"先清后建"中途失败会留下空策略中间态，全量重建可收敛），
+// 仍失败则返回错误由接口层上报
+func syncRolePoliciesWithRetry(roleID uint) error {
+	if err := util.SyncRoleCasbinPolicies(global.Casbin, roleID); err != nil {
+		global.Log.Errorf("同步角色[%d]的Casbin策略失败，尝试全量重建: %v", roleID, err)
+		if retryErr := util.SyncAllRolesCasbinPolicies(global.Casbin); retryErr != nil {
+			global.Log.Errorf("全量重建Casbin策略仍失败: %v", retryErr)
+			return res.NewAppErrorWithErr(res.ErrorCodeInternalServer, "权限策略同步失败，请重试或联系管理员", retryErr)
+		}
+	}
 	return nil
 }
 
@@ -381,12 +393,13 @@ func (s *SystemRoleService) UpdateMenu(menu *models.SystemMenu) error {
 	// 菜单的 api_path/method/status 变更会影响权限策略，同步重建关联角色的策略
 	var roleIDs []uint
 	if err := global.DB.Model(&models.SystemRoleMenu{}).Where("menu_id = ?", menu.ID).Distinct().Pluck("role_id", &roleIDs).Error; err != nil {
+		// 查询失败意味着不知道哪些角色的策略需要重建，必须报错而非假装成功
 		global.Log.Errorf("查询菜单[%d]关联角色失败: %v", menu.ID, err)
-		return nil
+		return res.NewAppErrorWithErr(res.ErrorCodeInternalServer, "查询关联角色失败，权限策略未同步", err)
 	}
 	for _, roleID := range roleIDs {
-		if err := util.SyncRoleCasbinPolicies(global.Casbin, roleID); err != nil {
-			global.Log.Errorf("更新菜单后同步角色[%d]的Casbin策略失败: %v", roleID, err)
+		if err := syncRolePoliciesWithRetry(roleID); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -431,8 +444,8 @@ func (s *SystemRoleService) DeleteMenu(id uint) error {
 	}
 
 	for _, roleID := range roleIDs {
-		if err := util.SyncRoleCasbinPolicies(global.Casbin, roleID); err != nil {
-			global.Log.Errorf("删除菜单后同步角色[%d]的Casbin策略失败: %v", roleID, err)
+		if err := syncRolePoliciesWithRetry(roleID); err != nil {
+			return err
 		}
 	}
 

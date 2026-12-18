@@ -93,8 +93,15 @@ func Cors() gin.HandlerFunc {
 	}
 }
 
-// isValidOrigin 验证Origin是否匹配白名单
-// 支持精确匹配和后缀匹配（如 https://*.example.com）
+// isValidOrigin 验证Origin是否匹配白名单，支持两种模式：
+//  1. 精确匹配：pattern 为完整 Origin（含协议与端口），如 "http://localhost:8848"、
+//     "https://a.com:8443"，与请求的 Origin 字符串全等
+//  2. 泛域名后缀匹配：pattern 为 "*.example.com"（注意：不含协议头，
+//     "https://*.example.com" 不是合法模式），匹配任意子域的任意协议来源；
+//     仅比较 Host 后缀——主域本身（example.com）不匹配、
+//     非默认端口（app.example.com:8443）也不匹配（Host 含端口导致后缀比对失败）
+//
+// 返回匹配到的 Origin（用于回写 Allow-Origin），不匹配返回空串
 func isValidOrigin(origin, pattern string) string {
 	if origin == "" {
 		return ""

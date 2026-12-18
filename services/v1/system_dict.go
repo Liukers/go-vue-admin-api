@@ -371,6 +371,13 @@ var builtinDictSeeds = []builtinDictSeed{
 		},
 	},
 	{
+		DictType: "sys_menu_status", DictName: "菜单状态", BuiltIn: true,
+		Items: []builtinDictItemSeed{
+			{Label: "启用", Value: "1", Tag: "success", Sort: 1},
+			{Label: "禁用", Value: "2", Tag: "danger", Sort: 2},
+		},
+	},
+	{
 		DictType: "sys_menu_visible", DictName: "菜单可见性", BuiltIn: true,
 		Items: []builtinDictItemSeed{
 			{Label: "显示", Value: "1", Tag: "success", Sort: 1},

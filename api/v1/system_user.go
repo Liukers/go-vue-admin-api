@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
+	"gorm.io/gorm"
 )
 
 type SystemUserApi struct{}
@@ -104,10 +105,36 @@ func (a *SystemUserApi) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	// 3. 检查黑名单
+	// 3. 检查黑名单（查询故障 fail-close 返回 500，不放行）
 	tb := &middleware.TokenBlacklist{}
-	if tb.IsBlacklisted(refreshTokenString) {
+	blacklisted, err := tb.IsBlacklisted(refreshTokenString)
+	if err != nil {
+		global.Log.Errorf("检查refreshToken黑名单失败: %v", err)
+		res.Fail(c, res.ErrorCodeInternalServer)
+		return
+	}
+	if blacklisted {
 		res.FailWithMessage(c, res.ErrorCodeTokenInvalid, "token已被注销")
+		return
+	}
+
+	// 3.5 会话白名单校验：jti 必须存在于登录会话表。
+	// 会话表即 RT 白名单——旋转/登出/同设备顶替都会删除旧 jti 行，
+	// 旧 refreshToken 即使签名有效、未被拉黑也一律拒绝。
+	// 注意升级影响：jti 为空的是会话功能上线前签发的旧版 token，一律拒绝并要求重新登录
+	jti := claims.RegisteredClaims.ID
+	if jti == "" {
+		res.FailWithMessage(c, res.ErrorCodeTokenInvalid, "会话已失效，请重新登录")
+		return
+	}
+	sessionExists, err := systemOnlineService.SessionExistsByJTI(jti)
+	if err != nil {
+		global.Log.Errorf("检查登录会话失败: %v", err)
+		res.Fail(c, res.ErrorCodeInternalServer)
+		return
+	}
+	if !sessionExists {
+		res.FailWithMessage(c, res.ErrorCodeTokenInvalid, "会话已失效，请重新登录")
 		return
 	}
 
@@ -154,15 +181,32 @@ func (a *SystemUserApi) RefreshToken(c *gin.Context) {
 		middleware.ReleaseRefreshLock(claims.UserID)
 	}()
 
-	// 6. 将旧 refreshToken 加入黑名单，并签发新的 token 对
-	if claims.ExpiresAt != nil {
-		if err := tb.AddToBlacklistWithType(refreshTokenString, util.TokenTypeRefresh, claims.UserID, claims.ExpiresAt.Time); err != nil {
-			global.Log.Errorf("将旧refreshToken加入黑名单失败: %v", err)
-		}
+	// 6. 获锁后复查（防并发绕过）：同一旧 RT 的并发第二个请求在锁外已通过
+	// 第 3/3.5 步检查，获锁时第一个请求可能已完成旋转——复查黑名单与会话白名单，
+	// 命中即拒绝。与 JWTAuth 自动刷新"签发后立即释放锁"的修复兼容：
+	// 那里的锁粒度是"签发期间"，这里的复查针对的是已完成的旋转
+	blacklisted, err = tb.IsBlacklisted(refreshTokenString)
+	if err != nil {
+		global.Log.Errorf("复查refreshToken黑名单失败: %v", err)
+		res.Fail(c, res.ErrorCodeInternalServer)
+		return
 	}
-	// 旋转会话：删除旧 jti 的会话记录
-	systemOnlineService.DeleteSessionByJTI(claims.RegisteredClaims.ID)
+	if blacklisted {
+		res.FailWithMessage(c, res.ErrorCodeTokenInvalid, "token已被注销")
+		return
+	}
+	sessionExists, err = systemOnlineService.SessionExistsByJTI(jti)
+	if err != nil {
+		global.Log.Errorf("复查登录会话失败: %v", err)
+		res.Fail(c, res.ErrorCodeInternalServer)
+		return
+	}
+	if !sessionExists {
+		res.FailWithMessage(c, res.ErrorCodeTokenInvalid, "会话已失效，请重新登录")
+		return
+	}
 
+	// 7. 先在内存签发新 token 对（纯计算，不碰 DB；签发失败直接中止，无副作用）
 	baseClaims := util.CustomClaims{
 		UserID:          user.ID,
 		Username:        user.Username,
@@ -183,8 +227,24 @@ func (a *SystemUserApi) RefreshToken(c *gin.Context) {
 		res.FailWithMessage(c, res.ErrorCodeInternalServer, "token生成失败: "+err.Error())
 		return
 	}
-	// 写入新会话记录（best-effort）
-	systemOnlineService.CreateSession(refreshClaims.RegisteredClaims.ID, user.ID, user.Username, c.ClientIP(), c.Request.UserAgent(), refreshClaims.ExpiresAt.Time)
+
+	// 8. 拉黑旧 RT + 删旧会话 + 插新会话放在同一事务：
+	// 三者同生共死——任一步失败整体回滚，旧 RT 未被拉黑、旧会话未被删，
+	// 用户可直接重试；会话表是 RT 白名单，绝不能出现"旧 RT 已消费但新 RT 不在白名单"的半状态
+	var oldJTI = jti
+	if err := global.DB.Transaction(func(tx *gorm.DB) error {
+		if claims.ExpiresAt != nil {
+			if err := tb.AddToBlacklistWithTypeTx(tx, refreshTokenString, util.TokenTypeRefresh, claims.UserID, claims.ExpiresAt.Time); err != nil {
+				return err
+			}
+		}
+		return systemOnlineService.RotateSessionTx(tx, oldJTI, refreshClaims.RegisteredClaims.ID,
+			user.ID, user.Username, c.ClientIP(), c.Request.UserAgent(), refreshClaims.ExpiresAt.Time)
+	}); err != nil {
+		global.Log.Errorf("刷新旋转事务失败: %v", err)
+		res.FailWithMessage(c, res.ErrorCodeInternalServer, "刷新失败，请重试")
+		return
+	}
 
 	// 补记操作日志：refresh-token 不在操作日志中间件覆盖内（频率高，内容从简）
 	middleware.RecordAuthOperationLog(c, user.ID, user.Username, "/api/v1/system/refresh-token", 1, "")

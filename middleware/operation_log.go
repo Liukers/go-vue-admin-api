@@ -3,8 +3,10 @@ package middleware
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"go-vue-admin/global"
 	"go-vue-admin/models"
+	"go-vue-admin/models/res"
 	v1 "go-vue-admin/services/v1"
 	"go-vue-admin/util"
 	"io"
@@ -124,8 +126,20 @@ func OperationLog() gin.HandlerFunc {
 		roleId, _ := c.Get("roleId")
 
 		status := 1 // 成功
+		errMsg := getErrorMessage(c)
+		// 统一响应 HTTP 状态恒为 200，业务成败以 res 包写入的 bizCode 为准：
+		// 非 200 业务码记为失败，并把业务消息写入错误信息（否则业务失败被记为成功）
+		if bizCode, exists := c.Get("bizCode"); exists {
+			if code, ok := bizCode.(int); ok && code != res.SuccessCode {
+				status = 2
+				if msg, ok := c.Get("bizMessage"); ok {
+					errMsg = fmt.Sprintf("%v", msg)
+				}
+			}
+		}
+		// HTTP 层错误（panic 恢复、404 等未经 res 包的响应）兜底
 		if c.Writer.Status() >= 400 {
-			status = 2 // 失败
+			status = 2
 		}
 
 		responseData := blw.body.String()
@@ -147,7 +161,7 @@ func OperationLog() gin.HandlerFunc {
 			RequestData:   requestData,
 			ResponseData:  responseData,
 			Status:        status,
-			ErrorMessage:  getErrorMessage(c),
+			ErrorMessage:  errMsg,
 			IP:            c.ClientIP(),
 			UserAgent:     c.Request.UserAgent(),
 			OperationTime: int(duration),

@@ -8,7 +8,26 @@ import (
 	"go-vue-admin/models/constants"
 	servicesv1 "go-vue-admin/services/v1"
 	"go-vue-admin/util"
+
+	"gorm.io/gorm"
 )
+
+// migrateModels 全部业务模型清单（AutoMigrate 建表与 ResetDB 删表共用，
+// 单一维护点——新增模型只改这里，防止两处清单漂移导致 reset 后残留旧表）
+var migrateModels = []interface{}{
+	&models.SystemUser{},
+	&models.SystemRole{},
+	&models.SystemRoleMenu{},
+	&models.SystemMenu{},
+	&models.SystemSetting{},
+	&models.OperationLog{},
+	&models.LoginLog{},
+	&models.SystemLoginSession{},
+	&models.SystemConfig{},
+	&models.SystemDictType{},
+	&models.SystemDictData{},
+	&models.DemoArticle{},
+}
 
 // ResetAdminPassword 重置管理员密码为 admin123
 func ResetAdminPassword() {
@@ -55,29 +74,51 @@ func ResetDB() {
 		return
 	}
 
-	// 删除所有表（按依赖关系倒序删除）
-	tables := []interface{}{
-		&models.OperationLog{},
-		&models.LoginLog{},
-		&models.SystemRoleMenu{},
-		&models.SystemMenu{},
-		&models.SystemUser{},
-		&models.SystemRole{},
+	if err := dropAllTables(db); err != nil {
+		global.Log.Errorf("删除数据表失败，已中止重置（未执行重建）: %v", err)
+		return
 	}
-
-	for _, table := range tables {
-		if err := db.Migrator().DropTable(table); err != nil {
-			fmt.Printf("删除表失败: %v\n", err)
-		}
-	}
-
-	// 删除 Casbin 规则表
-	db.Migrator().DropTable("casbin_rule")
 
 	fmt.Println("所有数据表已删除")
 
 	// 重新初始化
 	MigrateDB()
+}
+
+// dropAllTables 删除全部业务表（模型清单与 MigrateDB 共用 migrateModels）
+// 固定单连接执行：FOREIGN_KEY_CHECKS 是会话级变量，若用连接池跨连接执行，
+// 恢复语句可能落到另一条连接上，污染连接池。任一删表失败立即中止返回错误
+func dropAllTables(db *gorm.DB) error {
+	return db.Connection(func(tx *gorm.DB) error {
+		// SET FOREIGN_KEY_CHECKS 是 MySQL 语法；sqlite 等测试库不支持，
+		// 按驱动类型跳过（sqlite 默认不强制外键，倒序删表已足够）
+		isMySQL := tx.Dialector.Name() != "sqlite"
+		if isMySQL {
+			if err := tx.Exec("SET FOREIGN_KEY_CHECKS=0").Error; err != nil {
+				return fmt.Errorf("关闭外键检查失败: %w", err)
+			}
+			// 确保同连接恢复，即使中途出错也恢复，不污染连接池
+			defer func() {
+				if err := tx.Exec("SET FOREIGN_KEY_CHECKS=1").Error; err != nil {
+					global.Log.Errorf("恢复外键检查失败: %v", err)
+				}
+			}()
+		}
+
+		for i := len(migrateModels) - 1; i >= 0; i-- {
+			if err := tx.Migrator().DropTable(migrateModels[i]); err != nil {
+				return fmt.Errorf("删除表 %T 失败: %w", migrateModels[i], err)
+			}
+		}
+		// 非模型管理的表：token 黑名单（启动时裸 SQL 建表）与 Casbin 规则表
+		if err := tx.Migrator().DropTable("token_blacklist"); err != nil {
+			return fmt.Errorf("删除 token_blacklist 失败: %w", err)
+		}
+		if err := tx.Migrator().DropTable("casbin_rule"); err != nil {
+			return fmt.Errorf("删除 casbin_rule 失败: %w", err)
+		}
+		return nil
+	})
 }
 
 // MigrateDB 数据库迁移
@@ -95,21 +136,8 @@ func MigrateDB() {
 	db.Exec("SET CHARACTER SET utf8mb4")
 	db.Exec("SET character_set_connection=utf8mb4")
 
-	// 自动迁移表结构
-	err := db.AutoMigrate(
-		&models.SystemUser{},
-		&models.SystemRole{},
-		&models.SystemRoleMenu{},
-		&models.SystemMenu{},
-		&models.SystemSetting{},
-		&models.OperationLog{},
-		&models.LoginLog{},
-		&models.SystemLoginSession{},
-		&models.SystemConfig{},
-		&models.SystemDictType{},
-		&models.SystemDictData{},
-		&models.DemoArticle{},
-	)
+	// 自动迁移表结构（模型清单与 ResetDB 共用，见 migrateModels）
+	err := db.AutoMigrate(migrateModels...)
 	if err != nil {
 		fmt.Printf("数据库迁移失败: %v\n", err)
 		return

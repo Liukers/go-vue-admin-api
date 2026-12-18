@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
@@ -146,5 +147,80 @@ func TestUploadRejectsOversizedBody(t *testing.T) {
 	}
 	if resp.Code == 200 {
 		t.Error("超过请求体上限的上传应被拒绝")
+	}
+}
+
+func TestSniffImageFormat(t *testing.T) {
+	// 真实 PNG 头（1x1 像素最小 PNG）
+	pngBytes := []byte{
+		0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+		0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+		0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+		0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+		0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+		0x42, 0x60, 0x82,
+	}
+
+	// 真 PNG + .png → 通过
+	if err := sniffImageFormat(bytes.NewReader(pngBytes), ".png"); err != nil {
+		t.Errorf("真PNG应通过: %v", err)
+	}
+	// 文本伪装 .png → 拒绝
+	if err := sniffImageFormat(bytes.NewReader([]byte("<script>alert(1)</script>")), ".png"); err == nil {
+		t.Error("文本伪装png应被拒")
+	}
+	// 真 PNG + .jpg 扩展名 → 格式不符拒绝
+	if err := sniffImageFormat(bytes.NewReader(pngBytes), ".jpg"); err == nil {
+		t.Error("PNG内容配jpg扩展名应被拒")
+	}
+	// webp 无解码支持：维持扩展名校验（任何内容都放行，由 nosniff 兜底）
+	if err := sniffImageFormat(bytes.NewReader([]byte("whatever")), ".webp"); err != nil {
+		t.Errorf("webp应维持扩展名校验: %v", err)
+	}
+}
+
+func TestUploadFakeImageRejected(t *testing.T) {
+	setupLogClearDB(t, "") // 复用 global.DB/Log 初始化
+
+	// multipart 上传"伪 PNG"（文本内容 + .png 文件名）→ 内容嗅探拒绝
+	var buf strings.Builder
+	boundary := "----fakeimg"
+	buf.WriteString("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"evil.png\"\r\nContent-Type: image/png\r\n\r\n")
+	buf.WriteString("<html><script>alert(1)</script></html>")
+	buf.WriteString("\r\n--" + boundary + "--\r\n")
+
+	gin.SetMode(gin.TestMode)
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest("POST", "/api/v1/system/upload", strings.NewReader(buf.String()))
+	c.Request.Header.Set("Content-Type", "multipart/form-data; boundary="+boundary)
+
+	a := &SystemUploadApi{}
+	a.Upload(c)
+
+	var resp struct {
+		Code int `json:"code"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("响应解析失败: %v", err)
+	}
+	if resp.Code == 200 {
+		t.Error("伪造图片应被内容嗅探拒绝")
+	}
+}
+
+func TestValidateUploadFileRejectsDangerousEvenIfWhitelisted(t *testing.T) {
+	// 手工改库把危险扩展名混入白名单 → 消费侧 validateUploadFile 直接拒绝
+	poisoned := map[string]bool{".svg": true, ".html": true, ".png": true}
+	for _, name := range []string{"x.svg", "x.html"} {
+		if _, err := validateUploadFile(name, 1024, 2<<20, poisoned); err == nil {
+			t.Errorf("%s 即使混入白名单也应被拒", name)
+		}
+	}
+	if _, err := validateUploadFile("ok.png", 1024, 2<<20, poisoned); err != nil {
+		t.Errorf("安全扩展名不应受影响: %v", err)
 	}
 }

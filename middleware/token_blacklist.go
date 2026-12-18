@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // blacklistTableReady 标记黑名单表是否已在启动时初始化成功
@@ -96,7 +97,25 @@ func (tb *TokenBlacklist) AddToBlacklist(token string, expiresAt time.Time) erro
 }
 
 // AddToBlacklistWithType 将指定类型的token加入黑名单
+// tokenBlacklistRow 黑名单表行（仅用于幂等插入；
+// 用 GORM 的 OnConflict 而非手写 INSERT IGNORE——后者是 MySQL 方言，
+// 方言中立的写法让 sqlite 测试库可以走真实插入路径）
+type tokenBlacklistRow struct {
+	Token     string    `gorm:"column:token"`
+	TokenType string    `gorm:"column:token_type"`
+	UserID    uint      `gorm:"column:user_id"`
+	ExpiresAt time.Time `gorm:"column:expires_at"`
+}
+
+func (tokenBlacklistRow) TableName() string { return "token_blacklist" }
+
 func (tb *TokenBlacklist) AddToBlacklistWithType(token string, tokenType string, userID uint, expiresAt time.Time) error {
+	return tb.AddToBlacklistWithTypeTx(global.DB, token, tokenType, userID, expiresAt)
+}
+
+// AddToBlacklistWithTypeTx 在调用方事务内幂等插入黑名单（token 刷新旋转需要
+// 与删旧会话/插新会话同生共死）
+func (tb *TokenBlacklist) AddToBlacklistWithTypeTx(tx *gorm.DB, token string, tokenType string, userID uint, expiresAt time.Time) error {
 	if !blacklistTableReady.Load() {
 		return errors.New("token黑名单表未初始化")
 	}
@@ -104,10 +123,9 @@ func (tb *TokenBlacklist) AddToBlacklistWithType(token string, tokenType string,
 		tokenType = "access"
 	}
 
-	result := global.DB.Exec(
-		"INSERT IGNORE INTO token_blacklist (token, token_type, user_id, expires_at) VALUES (?, ?, ?, ?)",
-		token, tokenType, userID, expiresAt,
-	)
+	// 幂等插入：token 唯一索引冲突时忽略（登出与自动刷新可能同时拉黑同一 token）
+	row := tokenBlacklistRow{Token: token, TokenType: tokenType, UserID: userID, ExpiresAt: expiresAt}
+	result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 	if result.Error != nil {
 		global.Log.Errorf("添加token到黑名单失败: %v", result.Error)
 		return result.Error
@@ -148,11 +166,12 @@ func InvalidateUserTokens(userID uint) error {
 
 // IsBlacklisted 检查token是否在黑名单中
 // 仅按token匹配（不带过期时间条件）：登出时会拉黑已过期token，若按expires_at
-// 过滤则这些记录查不到，黑名单会漏判；过期旧记录由 CleanupExpired 统一清理
-func (tb *TokenBlacklist) IsBlacklisted(token string) bool {
+// 过滤则这些记录查不到，黑名单会漏判；过期旧记录由 CleanupExpired 统一清理。
+// 查询出错（含表未初始化）返回 error——黑名单是认证链路的安全组件，
+// 故障时必须 fail-close 由调用方拒绝请求，不能静默放行
+func (tb *TokenBlacklist) IsBlacklisted(token string) (bool, error) {
 	if !blacklistTableReady.Load() {
-		global.Log.Warn("token黑名单表未初始化，跳过黑名单检查")
-		return false
+		return false, errors.New("token黑名单表未初始化")
 	}
 
 	var count int64
@@ -160,14 +179,11 @@ func (tb *TokenBlacklist) IsBlacklisted(token string) bool {
 		"SELECT COUNT(*) FROM token_blacklist WHERE token = ?",
 		token,
 	).Scan(&count)
-
-	// 如果查询出错，允许访问
 	if result.Error != nil {
-		global.Log.Debugf("检查token黑名单时出错: %v", result.Error)
-		return false
+		return false, result.Error
 	}
 
-	return count > 0
+	return count > 0, nil
 }
 
 // CleanupExpired 清理过期时间已超过刷新宽限期的黑名单记录
@@ -195,7 +211,16 @@ func TokenBlacklistMiddleware() gin.HandlerFunc {
 		token := parts[1]
 		tb := &TokenBlacklist{}
 
-		if tb.IsBlacklisted(token) {
+		blacklisted, err := tb.IsBlacklisted(token)
+		if err != nil {
+			// 黑名单查询故障时拒绝请求（fail-close）：放行会让被注销的
+			// token 在故障窗口内复活，宁可暂时不可用也不放开安全闸门
+			global.Log.Errorf("检查token黑名单失败: %v", err)
+			res.Fail(c, res.ErrorCodeInternalServer)
+			c.Abort()
+			return
+		}
+		if blacklisted {
 			res.Fail(c, res.ErrorCodeTokenInvalid)
 			c.Abort()
 			return
@@ -240,4 +265,10 @@ func LogoutHandler(c *gin.Context) {
 	}
 
 	res.Success(c, nil)
+}
+
+// SetBlacklistReadyForTest 仅供跨包测试注入黑名单表就绪状态。
+// 生产代码不得调用——就绪状态只能由 InitTokenBlacklistTable 设置
+func SetBlacklistReadyForTest(ready bool) {
+	blacklistTableReady.Store(ready)
 }

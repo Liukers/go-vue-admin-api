@@ -82,7 +82,9 @@ func SyncRoleCasbinPolicies(e *casbin.SyncedEnforcer, roleID uint) error {
 				continue
 			}
 			if _, err := e.AddPolicy(roleKey, apiPath, menu.Method); err != nil {
-				global.Log.Errorf("添加策略失败 [%s %s %s]: %v", roleKey, apiPath, menu.Method, err)
+				// 单条策略写入失败必须返回错误（此时角色旧策略已清、新策略不全），
+				// 让调用方的全量重建重试机制能感知并介入，而不是静默留下半套权限
+				return fmt.Errorf("添加策略失败 [%s %s %s]: %v", roleKey, apiPath, menu.Method, err)
 			}
 		}
 	}
@@ -99,10 +101,15 @@ func SyncAllRolesCasbinPolicies(e *casbin.SyncedEnforcer) error {
 	if err := global.DB.Find(&roles).Error; err != nil {
 		return fmt.Errorf("查询角色列表失败: %v", err)
 	}
+	var failed []string
 	for _, role := range roles {
 		if err := SyncRoleCasbinPolicies(e, role.ID); err != nil {
 			global.Log.Errorf("同步角色 %s(role_%d) 策略失败: %v", role.RoleName, role.ID, err)
+			failed = append(failed, fmt.Sprintf("%s(role_%d): %v", role.RoleName, role.ID, err))
 		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("部分角色策略重建失败: %s", strings.Join(failed, "; "))
 	}
 
 	if err := e.SavePolicy(); err != nil {

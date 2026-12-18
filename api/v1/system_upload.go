@@ -6,6 +6,9 @@ import (
 	"go-vue-admin/models/constants"
 	"go-vue-admin/models/res"
 	"go-vue-admin/util"
+	"image"
+	_ "image/jpeg" // 注册 jpeg 解码（内容嗅探用）
+	_ "image/png"  // 注册 png 解码（内容嗅探用）
 	"io"
 	"net/http"
 	"os"
@@ -54,10 +57,46 @@ func parseAllowedExts(value string) map[string]bool {
 	return exts
 }
 
+// imageFormatByExt 扩展名与真实图片格式的对应（内容嗅探用）。
+// png/jpeg 走标准库解码；webp 无标准库支持且未引入 x/image 依赖，
+// 维持扩展名校验（风险说明：伪造 webp 扩展名的非图片文件会被静态服务
+// 以图片 Content-Type 返回，但 nosniff 头阻止浏览器当作 HTML/JS 执行）
+var imageFormatByExt = map[string]string{
+	".png":  "png",
+	".jpg":  "jpeg",
+	".jpeg": "jpeg",
+}
+
+// sniffImageFormat 读取文件头嗅探真实图片格式（png/jpeg），
+// 非图片或格式与扩展名不符时拒绝——防止把脚本/HTML 改名成 .png 上传
+func sniffImageFormat(src io.ReadSeeker, ext string) error {
+	wantFormat, ok := imageFormatByExt[ext]
+	if !ok {
+		return nil // webp 等无解码支持的格式：维持扩展名校验
+	}
+	cfg, format, err := image.DecodeConfig(src)
+	if _, seekErr := src.Seek(0, io.SeekStart); seekErr != nil {
+		return res.NewAppErrorWithErr(res.ErrorCodeInternalServer, "读取上传文件失败", seekErr)
+	}
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return res.NewAppError(res.ErrorCodeParamInvalid, "文件内容不是有效的图片")
+	}
+	if format != wantFormat {
+		return res.NewAppError(res.ErrorCodeParamInvalid,
+			fmt.Sprintf("文件真实格式(%s)与扩展名(%s)不符", format, ext))
+	}
+	return nil
+}
+
 // validateUploadFile 校验上传文件类型与大小，返回规范化扩展名（小写、含点）
 // 上限与白名单由调用方从参数配置读入（纯函数便于测试）
 func validateUploadFile(filename string, size, maxBytes int64, allowedExts map[string]bool) (string, error) {
 	ext := strings.ToLower(filepath.Ext(filename))
+	// 双保险第一关：危险扩展名在应用层直接拒绝（即使手工改库把它混入
+	// 配置白名单也不生效，与 config_rules.go 注释承诺的消费侧拦截一致）
+	if constants.DangerousUploadExts[strings.TrimPrefix(ext, ".")] {
+		return "", res.NewAppError(res.ErrorCodeParamInvalid, fmt.Sprintf("不允许上传 %s 类型文件", ext))
+	}
 	if !allowedExts[ext] {
 		// 错误提示列出当前允许的扩展名，便于前端/用户修正
 		allowed := make([]string, 0, len(allowedExts))
@@ -116,6 +155,18 @@ func (a *SystemUploadApi) Upload(c *gin.Context) {
 		return
 	}
 
+	// 打开源文件并做内容嗅探（在写盘前拦截伪造图片）
+	src, err := file.Open()
+	if err != nil {
+		res.Error(c, res.NewAppErrorWithErr(res.ErrorCodeInternalServer, "读取上传文件失败", err))
+		return
+	}
+	defer src.Close()
+	if err := sniffImageFormat(src, ext); err != nil {
+		res.Error(c, err)
+		return
+	}
+
 	// 按月份分目录存储，文件名用 UUID（不可枚举，公开访问无需鉴权）
 	subDir := time.Now().Format("200601")
 	dir := filepath.Join(uploadRoot, subDir)
@@ -126,12 +177,6 @@ func (a *SystemUploadApi) Upload(c *gin.Context) {
 
 	filename := util.GenerateUUID() + ext
 	dst := filepath.Join(dir, filename)
-	src, err := file.Open()
-	if err != nil {
-		res.Error(c, res.NewAppErrorWithErr(res.ErrorCodeInternalServer, "读取上传文件失败", err))
-		return
-	}
-	defer src.Close()
 
 	out, err := os.Create(dst)
 	if err != nil {

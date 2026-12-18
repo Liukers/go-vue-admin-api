@@ -290,3 +290,21 @@ func TestDictTypeNotExistSentinel(t *testing.T) {
 		t.Error("删除不存在数据项应返回 AppError")
 	}
 }
+
+func TestMenuStatusDictSeed(t *testing.T) {
+	setupDictDB(t)
+	if err := EnsureBuiltinDicts(global.DB); err != nil {
+		t.Fatalf("种子失败: %v", err)
+	}
+	// sys_menu_status（菜单状态）与 sys_menu_visible（可见性）是两个不同字典
+	s := &SystemDictService{}
+	items := s.GetDictItems("sys_menu_status")
+	if len(items) != 2 || items[0].DictLabel != "启用" || items[1].DictLabel != "禁用" {
+		t.Errorf("sys_menu_status = %v, 期望 启用/禁用", items)
+	}
+	var dt models.SystemDictType
+	global.DB.Where("dict_type = ?", "sys_menu_status").First(&dt)
+	if !dt.BuiltIn {
+		t.Error("sys_menu_status 应为内置字典")
+	}
+}

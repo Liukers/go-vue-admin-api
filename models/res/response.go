@@ -18,8 +18,17 @@ type Response struct {
 	Data    interface{} `json:"data"`
 }
 
+// setBizResult 把业务结果写入 gin.Context：统一响应的 HTTP 状态恒为 200，
+// 业务成败只能从 code 判断——操作日志等中间件据此区分成功/失败
+// （否则业务失败会被记录为"成功"）
+func setBizResult(c *gin.Context, code int, message string) {
+	c.Set("bizCode", code)
+	c.Set("bizMessage", message)
+}
+
 // Success 成功响应
 func Success(c *gin.Context, data interface{}) {
+	setBizResult(c, SuccessCode, SuccessMsg)
 	c.JSON(http.StatusOK, Response{
 		Code:    SuccessCode,
 		Message: SuccessMsg,
@@ -29,6 +38,7 @@ func Success(c *gin.Context, data interface{}) {
 
 // Fail 失败响应
 func Fail(c *gin.Context, code int) {
+	setBizResult(c, code, GetErrorMsg(code))
 	c.JSON(http.StatusOK, Response{
 		Code:    code,
 		Message: GetErrorMsg(code),
@@ -38,6 +48,7 @@ func Fail(c *gin.Context, code int) {
 
 // FailWithMessage 失败响应（自定义消息）
 func FailWithMessage(c *gin.Context, code int, message string) {
+	setBizResult(c, code, message)
 	c.JSON(http.StatusOK, Response{
 		Code:    code,
 		Message: message,
@@ -49,6 +60,7 @@ func FailWithMessage(c *gin.Context, code int, message string) {
 func Error(c *gin.Context, err error) {
 	global.Log.Error("请求处理失败: ", err)
 	if appErr, ok := err.(*AppError); ok {
+		setBizResult(c, appErr.Code, appErr.Message)
 		c.JSON(http.StatusOK, Response{
 			Code:    appErr.Code,
 			Message: appErr.Message,
@@ -57,6 +69,7 @@ func Error(c *gin.Context, err error) {
 		return
 	}
 	// 普通错误不暴露内部信息
+	setBizResult(c, ErrorCodeInternalServer, GetErrorMsg(ErrorCodeInternalServer))
 	c.JSON(http.StatusOK, Response{
 		Code:    ErrorCodeInternalServer,
 		Message: GetErrorMsg(ErrorCodeInternalServer),
@@ -74,6 +87,7 @@ type PageResult struct {
 
 // PageSuccess 分页成功响应
 func PageSuccess(c *gin.Context, list interface{}, total int64, page, pageSize int) {
+	setBizResult(c, SuccessCode, SuccessMsg)
 	c.JSON(http.StatusOK, Response{
 		Code:    SuccessCode,
 		Message: SuccessMsg,
@@ -88,6 +102,7 @@ func PageSuccess(c *gin.Context, list interface{}, total int64, page, pageSize i
 
 // Unauthorized 未授权响应
 func Unauthorized(c *gin.Context, message string) {
+	setBizResult(c, ErrorCodeUnauthorized, message)
 	c.JSON(http.StatusOK, Response{
 		Code:    ErrorCodeUnauthorized,
 		Message: message,
@@ -99,6 +114,7 @@ func Unauthorized(c *gin.Context, message string) {
 // 将绑定/校验错误转换为友好中文提示，不透传 validator 内部细节
 // （字段名经 core/validator.go 注册的 TagNameFunc 映射为 json 标签名）
 func ValidationError(c *gin.Context, err error) {
+	setBizResult(c, ErrorCodeParamInvalid, friendlyValidationMessage(err))
 	c.JSON(http.StatusOK, Response{
 		Code:    ErrorCodeParamInvalid,
 		Message: friendlyValidationMessage(err),

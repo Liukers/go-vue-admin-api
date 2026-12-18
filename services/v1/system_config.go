@@ -200,6 +200,14 @@ func (s *SystemConfigService) UpdateConfig(id uint, req *models.SystemConfigReq)
 		return res.NewAppErrorByCode(res.ErrorCodeNotFound)
 	}
 
+	// 内置键在通用更新入口同样要做值语义校验（与 UpdateConfigValueByKey 共用规则表），
+	// 防止绕过设置表单端点的校验写入非法值
+	if config.BuiltIn {
+		if err := ValidateBuiltinConfigValue(config.ConfigKey, req.ConfigValue); err != nil {
+			return err
+		}
+	}
+
 	updates := map[string]interface{}{
 		"config_value": req.ConfigValue,
 		"config_name":  req.ConfigName,

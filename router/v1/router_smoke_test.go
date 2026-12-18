@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"net/http/httptest"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -63,5 +64,19 @@ func TestInitRouterNoConflict(t *testing.T) {
 		if !found {
 			t.Errorf("路由未注册: %s", key)
 		}
+	}
+}
+
+// TestUploadsStaticNosniff /uploads 静态响应必须带 X-Content-Type-Options: nosniff
+// （配合上传内容嗅探，防伪造图片被浏览器当作 HTML/JS 执行）
+func TestUploadsStaticNosniff(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	InitRouter(r)
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest("GET", "/uploads/nonexistent.png", nil))
+	if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, 期望 nosniff", got)
 	}
 }
