@@ -27,6 +27,11 @@ var migrateModels = []interface{}{
 	&models.SystemDictType{},
 	&models.SystemDictData{},
 	&models.DemoArticle{},
+	&models.SystemScheduledTask{},
+	&models.SystemScheduledTaskLog{},
+	&models.SystemBackupRecord{},
+	&models.SystemNotice{},
+	&models.SystemNoticeRead{},
 }
 
 // ResetAdminPassword 重置管理员密码为 admin123

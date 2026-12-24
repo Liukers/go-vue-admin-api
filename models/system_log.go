@@ -30,6 +30,7 @@ type LoginLog struct {
 	Location  string    `gorm:"column:location;type:varchar(255);comment:登录地点" json:"location"`
 	Browser   string    `gorm:"column:browser;type:varchar(255);comment:浏览器" json:"browser"`
 	OS        string    `gorm:"column:os;type:varchar(255);comment:操作系统" json:"os"`
+	UserAgent string    `gorm:"column:user_agent;type:varchar(512);comment:原始用户代理" json:"userAgent"`
 	Status    int       `gorm:"column:status;default:1;comment:状态 1成功 2失败" json:"status"`
 	Message   string    `gorm:"column:message;type:varchar(255);comment:消息" json:"message"`
 	CreatedAt LocalTime `gorm:"column:created_at;type:datetime;not null;comment:创建时间" json:"createdAt"`

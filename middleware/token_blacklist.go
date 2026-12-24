@@ -1,7 +1,6 @@
 package middleware
 
 import (
-	"context"
 	"errors"
 	"go-vue-admin/global"
 	"go-vue-admin/models"
@@ -64,30 +63,18 @@ func InitTokenBlacklistTable() error {
 	return nil
 }
 
-// StartTokenBlacklistCleanup 定期清理过期黑名单记录、过期刷新锁与过期登录会话（直到 ctx 取消）
-func StartTokenBlacklistCleanup(ctx context.Context, interval time.Duration) {
-	cleanup := func() {
-		tb := &TokenBlacklist{}
-		if err := tb.CleanupExpired(); err != nil {
-			global.Log.Warnf("清理过期token黑名单失败: %v", err)
-		}
-		sweepExpiredRefreshLocks()
-		// 过期会话不会被查询命中，定期删除防止表膨胀
-		sessionSvc := &v1.SystemOnlineService{}
-		if err := sessionSvc.CleanExpiredSessions(); err != nil {
-			global.Log.Warnf("清理过期登录会话失败: %v", err)
-		}
+// RunStartupCleanupOnce 启动时执行一次清理（原行为保留）；
+// 常驻每日清理已迁移为定时任务 token_blacklist_cleanup / session_cleanup，
+// 由调度器统一接管（可在页面调整 CRON 与启停）
+func RunStartupCleanupOnce() {
+	tb := &TokenBlacklist{}
+	if err := tb.CleanupExpired(); err != nil {
+		global.Log.Warnf("清理过期token黑名单失败: %v", err)
 	}
-	cleanup()
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			cleanup()
-		}
+	SweepExpiredRefreshLocks()
+	sessionSvc := &v1.SystemOnlineService{}
+	if err := sessionSvc.CleanExpiredSessions(); err != nil {
+		global.Log.Warnf("清理过期登录会话失败: %v", err)
 	}
 }
 

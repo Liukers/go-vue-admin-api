@@ -1,6 +1,7 @@
 package models_test
 
 import (
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -82,5 +83,24 @@ func TestSystemUserRecreateAfterSoftDelete(t *testing.T) {
 	db.Unscoped().Model(&models.SystemUser{}).Where("username = ?", "recreated").Count(&total)
 	if total != 2 {
 		t.Errorf("Unscoped 同名记录数 = %d, 期望 2", total)
+	}
+}
+
+// TestLoginResJSONFieldContract 登录响应字段契约：对外 JSON 键为 accessToken（非 token）
+func TestLoginResJSONFieldContract(t *testing.T) {
+	res := models.SystemUserLoginRes{Token: "at-123", RefreshToken: "rt-456"}
+	b, err := json.Marshal(res)
+	if err != nil {
+		t.Fatalf("序列化失败: %v", err)
+	}
+	var m map[string]interface{}
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("反序列化失败: %v", err)
+	}
+	if m["accessToken"] != "at-123" {
+		t.Errorf("accessToken = %v, 期望 at-123", m["accessToken"])
+	}
+	if _, exists := m["token"]; exists {
+		t.Error("不应再输出旧键名 token")
 	}
 }

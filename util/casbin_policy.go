@@ -24,6 +24,11 @@ var baseRolePolicies = [][2]string{
 	// 运行时字典查询同为全员基础能力：字典是展示枚举（非敏感数据，
 	// 与 config 不同——config 可能有敏感值故限 sys. 前缀，字典无此顾虑）
 	{"/api/v1/system/dicts/:type", "GET"},
+	// 公告消息为所有登录用户的基础能力，管理端 notices 仍按菜单权限控制
+	{"/api/v1/system/messages", "GET"},
+	{"/api/v1/system/messages/unread-count", "GET"},
+	{"/api/v1/system/messages/read-all", "PUT"},
+	{"/api/v1/system/messages/:id/read", "PUT"},
 	// 只读支撑端点：用户表单的角色下拉、角色分配弹窗、菜单管理页
 	// （keyMatch2 为锚定匹配，/roles 不覆盖这些子路径，需显式声明）
 	{"/api/v1/system/roles/options", "GET"},

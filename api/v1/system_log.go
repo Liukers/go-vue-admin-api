@@ -1,10 +1,13 @@
 package v1
 
 import (
+	"go-vue-admin/global"
 	"go-vue-admin/models/constants"
 	"go-vue-admin/models/res"
+	servicesv1 "go-vue-admin/services/v1"
 	"go-vue-admin/util"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -254,4 +257,69 @@ func (a *SystemLogApi) ClearLoginLog(c *gin.Context) {
 	}
 
 	res.Success(c, nil)
+}
+
+func logExportFilter(c *gin.Context) servicesv1.LogExportFilter {
+	return servicesv1.LogExportFilter{
+		Username:  c.Query("username"),
+		Status:    c.Query("status"),
+		StartTime: c.Query("startTime"),
+		EndTime:   c.Query("endTime"),
+	}
+}
+
+// ExportOperationLogs
+// @Tags 系统管理-日志
+// @Summary 流式导出操作日志 XLSX
+// @Description 按列表相同条件筛选，逐行查询并写入 Excel，避免大结果集占用内存
+// @Produce application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+// @Security BearerAuth
+// @Param username query string false "用户名"
+// @Param status query int false "状态：1成功 2失败"
+// @Param startTime query string false "开始时间（格式：2006-01-02）"
+// @Param endTime query string false "结束时间（格式：2006-01-02）"
+// @Success 200 {file} file "XLSX 文件"
+// @Router /api/v1/system/operation-logs/export [get]
+func (a *SystemLogApi) ExportOperationLogs(c *gin.Context) {
+	rows, err := systemLogService.OpenOperationLogRows(logExportFilter(c))
+	if err != nil {
+		res.Error(c, err)
+		return
+	}
+	defer rows.Close()
+
+	filename := "operation_logs_" + time.Now().Format("20060102_150405") + ".xlsx"
+	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	c.Header("Content-Disposition", "attachment; filename=\""+filename+"\"")
+	if err := servicesv1.WriteOperationLogsXLSX(c.Writer, rows); err != nil {
+		global.Log.Errorf("导出操作日志失败: %v", err)
+	}
+}
+
+// ExportLoginLogs
+// @Tags 系统管理-日志
+// @Summary 流式导出登录日志 XLSX
+// @Description 按列表相同条件筛选，逐行查询并写入 Excel，避免大结果集占用内存
+// @Produce application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+// @Security BearerAuth
+// @Param username query string false "用户名"
+// @Param status query int false "状态：1成功 2失败"
+// @Param startTime query string false "开始时间（格式：2006-01-02）"
+// @Param endTime query string false "结束时间（格式：2006-01-02）"
+// @Success 200 {file} file "XLSX 文件"
+// @Router /api/v1/system/login-logs/export [get]
+func (a *SystemLogApi) ExportLoginLogs(c *gin.Context) {
+	rows, err := systemLogService.OpenLoginLogRows(logExportFilter(c))
+	if err != nil {
+		res.Error(c, err)
+		return
+	}
+	defer rows.Close()
+
+	filename := "login_logs_" + time.Now().Format("20060102_150405") + ".xlsx"
+	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	c.Header("Content-Disposition", "attachment; filename=\""+filename+"\"")
+	if err := servicesv1.WriteLoginLogsXLSX(c.Writer, rows); err != nil {
+		global.Log.Errorf("导出登录日志失败: %v", err)
+	}
 }

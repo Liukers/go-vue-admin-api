@@ -56,3 +56,6 @@ __debug_bin
 
 # 上传文件存储目录
 /uploads/
+
+# 数据库备份文件目录
+/backups/

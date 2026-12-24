@@ -63,7 +63,8 @@ type SystemUserLoginReq struct {
 
 // SystemUserLoginRes 登录响应参数
 type SystemUserLoginRes struct {
-	Token            string     `json:"token"`
+	// 字段名保留 Token（Go 内部兼容），对外 JSON 键统一为 accessToken，与 refreshToken 对称
+	Token            string     `json:"accessToken"`
 	ExpiresAt        int64      `json:"expiresAt"`
 	RefreshToken     string     `json:"refreshToken"`
 	RefreshExpiresAt int64      `json:"refreshExpiresAt"`

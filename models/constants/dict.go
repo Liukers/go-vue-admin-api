@@ -68,6 +68,8 @@ const (
 const (
 	ConfigKeyLoginMaxRetry     = "sys.login.maxRetry"     // 连续登录失败锁定阈值（次）
 	ConfigKeyLoginLockMinutes  = "sys.login.lockMinutes"  // 登录锁定时长（分钟）
+	ConfigKeyLoginIPWhitelist  = "sys.login.ipWhitelist"  // 登录 IP/CIDR 白名单（空=不限制）
+	ConfigKeyLoginIPBlacklist  = "sys.login.ipBlacklist"  // 登录 IP/CIDR 黑名单（优先于白名单）
 	ConfigKeyUploadMaxSizeMB   = "sys.upload.maxSizeMB"   // 上传文件大小上限（MB）
 	ConfigKeyUploadAllowedExts = "sys.upload.allowedExts" // 上传扩展名白名单（逗号分隔）
 	ConfigKeyCaptchaLength     = "sys.captcha.length"     // 验证码位数

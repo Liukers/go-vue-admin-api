@@ -8,9 +8,10 @@ package constants
 type ConfigValueRuleKind int
 
 const (
-	ConfigRuleInt  ConfigValueRuleKind = iota // 整数区间 [Min, Max]
-	ConfigRuleBool                            // 布尔开关，仅允许 "1"/"2"
-	ConfigRuleExts                            // 逗号分隔扩展名白名单
+	ConfigRuleInt    ConfigValueRuleKind = iota // 整数区间 [Min, Max]
+	ConfigRuleBool                              // 布尔开关，仅允许 "1"/"2"
+	ConfigRuleExts                              // 逗号分隔扩展名白名单
+	ConfigRuleIPList                            // 逗号/换行分隔的 IP 或 CIDR 列表
 )
 
 // ConfigValueRule 单个内置键的值校验规则
@@ -24,6 +25,8 @@ type ConfigValueRule struct {
 var BuiltinConfigValueRules = map[string]ConfigValueRule{
 	ConfigKeyLoginMaxRetry:     {Kind: ConfigRuleInt, Min: 1, Max: 20},
 	ConfigKeyLoginLockMinutes:  {Kind: ConfigRuleInt, Min: 1, Max: 1440},
+	ConfigKeyLoginIPWhitelist:  {Kind: ConfigRuleIPList},
+	ConfigKeyLoginIPBlacklist:  {Kind: ConfigRuleIPList},
 	ConfigKeyUploadMaxSizeMB:   {Kind: ConfigRuleInt, Min: 1, Max: 100},
 	ConfigKeyUploadAllowedExts: {Kind: ConfigRuleExts},
 	ConfigKeyCaptchaLength:     {Kind: ConfigRuleInt, Min: 4, Max: 8},

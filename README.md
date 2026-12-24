@@ -4,7 +4,7 @@
   <p>基于 Go (Gin) 的轻量级 RBAC 后台管理 API 服务</p>
   <p>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
-    <img src="https://img.shields.io/badge/release-v2.2.0-blue" alt="Release" />
+    <img src="https://img.shields.io/badge/release-v2.3.0-blue" alt="Release" />
     <img src="https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white" alt="Go" />
     <img src="https://img.shields.io/badge/Gin-1.12-00897B" alt="Gin" />
   </p>
@@ -43,11 +43,12 @@ flowchart LR
 - ✅ Swagger API 文档
 - ✅ CORS 跨域支持
 - ✅ 操作日志记录（支持开关控制）
-- ✅ 登录日志审计（支持开关控制）
+- ✅ 登录日志审计（支持开关控制，保存原始 User-Agent 与浏览器/操作系统解析）
 - ✅ Casbin RBAC 权限控制（API + 按钮级别）
 - ✅ 系统设置管理
 - ✅ 登录验证码（纯 Go 生成，内存存储，位数/有效期可配置，默认 4 位 5 分钟）
 - ✅ 账户锁定（默认连续 5 次失败锁定 30 分钟，阈值/时长可配置）
+- ✅ 登录 IP 黑白名单（支持 IPv4/IPv6 地址与 CIDR，黑名单优先）
 - ✅ 自定义参数校验（phone / password / status 标签）
 - ✅ 日志按日轮转（自动切割，防止单文件过大）
 - ✅ 统一错误码体系（1000~6999 分段语义化）
@@ -63,10 +64,14 @@ flowchart LR
 - ✅ 账户解锁（管理员一键清零登录失败锁定）
 - ✅ 批量操作（用户批量删除/启停用、日志批量删除）
 - ✅ 文件上传（头像等图片，类型/大小白名单可配置，危险扩展名硬性拦截）
-- ✅ 通用参数配置（11 个内置运营参数 + 值校验规则 + 系统设置可视化表单）
+- ✅ 通用参数配置（13 个内置运营参数 + 值校验规则 + 系统设置可视化表单）
 - ✅ 数据字典（6 个内置字典 + 自定义字典示范 + 运行时字典查询，供前端 useDict）
 - ✅ 服务监控（CPU/内存/多磁盘/Go 运行时/DB 连接池/负载/网络/进程，单项采集失败自动降级）
 - ✅ 示例业务模块（文章管理完整 CRUD，二次开发参考实现）
+- ✅ 定时任务管理（robfig/cron + 代码注册机制 + 启停/手动触发/执行日志，内置黑名单/会话清理与定时备份）
+- ✅ 数据备份与恢复（纯 Go SQL 导出 + 流式恢复 + 备份下载 + 恢复前自动安全备份 + 操作记录 + 严格路径校验）
+- ✅ 日志 Excel 导出（操作/登录日志按筛选条件流式生成 XLSX，避免大结果集 OOM）
+- ✅ 通知公告消息中心（公告 CRUD + 发布/下线 + 用户已读模型 + 未读数）
 - ✅ 单元测试覆盖核心链路（`make test`，基于 sqlite 内存库，无需 MySQL）
 
 ## 🏗️ 技术栈
@@ -227,8 +232,8 @@ swag init -g main.go -o ./docs
 | 菜单     | `/api/v1/system/menus/*`                             | 菜单管理                                              |
 | 路由     | `/api/v1/system/routes`                              | 获取动态路由                                          |
 | 上传     | `/api/v1/system/upload`                              | 图片上传（头像等，返回可访问 URL）                    |
-| 操作日志 | `/api/v1/system/operation-logs/*`                    | 操作日志管理（含批量删除）                            |
-| 登录日志 | `/api/v1/system/login-logs/*`                        | 登录日志管理（含批量删除）                            |
+| 操作日志 | `/api/v1/system/operation-logs/*`                    | 查询、删除、清空、Excel 导出                           |
+| 登录日志 | `/api/v1/system/login-logs/*`                        | 查询、删除、清空、Excel 导出                           |
 | 系统设置 | `/api/v1/system/settings`                            | 日志开关控制（兼容层，底层为参数配置）                |
 | 参数配置 | `/api/v1/system/configs`                             | 配置 CRUD（系统设置-高级键值 Tab）                    |
 | 参数配置 | `/api/v1/system/configs/key/:key`、`/configs/values` | 运行时读/写配置（设置表单与前端任意页面）             |
@@ -236,6 +241,10 @@ swag init -g main.go -o ./docs
 | 数据字典 | `/api/v1/system/dicts/:type`                         | 运行时字典查询（认证即可，供 useDict）                |
 | 服务监控 | `/api/v1/system/monitor/server`                      | 系统资源/Go 运行时/DB 连接池/负载/网络/磁盘挂载点     |
 | 示例模块 | `/api/v1/demo/articles`                              | 文章管理 CRUD（二次开发参考实现）                     |
+| 定时任务 | `/api/v1/system/tasks`                               | 任务挂载/CRUD/手动触发/注册表/执行日志                |
+| 备份恢复 | `/api/v1/system/backups`                             | 手动备份/下载/恢复（自动安全备份）/删除               |
+| 通知公告 | `/api/v1/system/notices`                             | 公告 CRUD、发布/下线                                   |
+| 消息中心 | `/api/v1/system/messages`                            | 当前用户公告、未读数、单条/全部已读                    |
 
 ## 🐳 Docker 一键部署（推荐）
 
@@ -279,7 +288,7 @@ docker compose up -d         # 再次启动
 docker compose down -v       # 停止并删除数据卷（重置全部数据，谨慎！）
 ```
 
-**数据持久化**：三个命名卷——`mysql-data`（数据库）、`uploads-data`（用户上传文件，对应容器内 `/app/uploads`）、`logs-data`（应用日志）。配置注入方式：容器启动时 entrypoint 用 `.env` 注入的环境变量渲染 `setting.docker.yaml` 生成 `setting.yaml`（模板见仓库根，无需手工维护容器内配置）；每次启动自动执行幂等迁移（`-db`）。
+**数据持久化**：四个命名卷——`mysql-data`（数据库）、`uploads-data`（用户上传文件，对应容器内 `/app/uploads`）、`backups-data`（SQL 备份，对应容器内 `/app/backups`）、`logs-data`（应用日志）。配置注入方式：容器启动时 entrypoint 用 `.env` 注入的环境变量渲染 `setting.docker.yaml` 生成 `setting.yaml`（模板见仓库根，无需手工维护容器内配置）；每次启动自动执行幂等迁移（`-db`）。
 
 > UI 容器 nginx 将 `/api/` 与 `/uploads/` 反代到 `api:8080`，浏览器视角为同源请求，无需配置 CORS 白名单。
 
@@ -499,6 +508,38 @@ make swagger
 swag init -g main.go -o ./docs
 ```
 
+### 如何新增定时任务
+
+定时任务采用“代码注册 + 页面挂载”机制：先在 Go 代码中注册任务实现，重启后再到「系统管理 → 定时任务 → 新增任务」配置调度。页面不能创建任意 shell 命令或 SQL 任务。
+
+**1. 注册任务实现**
+
+在 `main.go` 的 `registerBuiltinTasks()` 或业务代码的启动初始化处调用 `RegisterTask`：
+
+```go
+servicesv1.RegisterTask("my_daily_job", "我的每日任务",
+	func(ctx context.Context) (string, error) {
+		// 在这里调用你的 Service 方法；长任务应响应 ctx 取消
+		return "执行完成", nil
+	})
+```
+
+任务函数返回的字符串会写入执行日志；返回 `error` 会标记本次执行失败。同一任务运行中不会并发重入，停机时会收到 `ctx` 取消信号。
+
+**2. 在页面挂载调度**
+
+重启后端后，新注册的任务会出现在「新增任务」下拉框中。选择任务并配置：
+
+- CRON：标准 5 段表达式，或 `@daily`、`@hourly`、`@every 1h` 等 robfig/cron 描述符
+- 状态：启用或禁用
+- 备注：用途说明
+
+`task_key` 是注册时的唯一标识，每个标识只能挂载一次。项目内置的 `token_blacklist_cleanup`、`session_cleanup`、`db_backup` 已自动挂载，不能通过新增页面重复创建。若需开发启动时自动挂载且禁止删除的系统任务，再同步维护 `services/v1/system_task.go` 中的 `builtinTaskSeeds`。
+
+**3. 验证任务**
+
+为 Service 业务逻辑补充单元测试，并在页面手动执行一次，到「执行日志」确认结果；需要取消语义的任务还应覆盖停机或 `ctx.Done()` 分支。
+
 ### 单元测试
 
 ```bash
@@ -531,7 +572,7 @@ make test   # 等价于 go test -race ./...
   "code": 200,
   "message": "success",
   "data": {
-    "token": "{accessToken}",
+    "accessToken": "{accessToken}",
     "expiresAt": 1893456000,
     "refreshToken": "{refreshToken}",
     "refreshExpiresAt": 1894056000,
@@ -707,14 +748,15 @@ go build -o go-vue-admin-api
      password: "your-strong-password"
    ```
 
-4. **持久化上传目录**
+4. **持久化上传与备份目录**
 
-   `./uploads` 保存用户上传的文件（头像等），通过 `/uploads` 静态路径公开访问。容器/服务器部署需挂载持久卷并纳入备份，否则重建容器后文件丢失：
+   `./uploads` 保存用户上传的文件（头像等），通过 `/uploads` 静态路径公开访问；`./backups` 保存完整 SQL 备份。两者都需挂载持久卷，否则重建容器后文件丢失。SQL 备份包含完整业务数据，应限制目录权限并纳入安全备份策略：
 
    ```yaml
    # docker 示例
    volumes:
      - ./uploads:/app/uploads
+     - ./backups:/app/backups
    ```
 
 5. **切换运行模式**
@@ -808,16 +850,16 @@ docker run -d -p 8080:8080 \
 
 ### 依赖项目
 
-| 项目        | 说明         | 地址                              |
-| ----------- | ------------ | --------------------------------- |
-| **Gin**     | Go Web 框架  | https://github.com/gin-gonic/gin  |
-| **GORM**    | Go ORM 库    | https://github.com/go-gorm/gorm   |
-| **Swagger** | API 文档工具 | https://github.com/swaggo/swag    |
-| **JWT-Go**  | JWT 认证库   | https://github.com/golang-jwt/jwt |
-| **Casbin**  | 权限管理库   | https://github.com/casbin/casbin  |
-| **Viper**   | 配置管理库   | https://github.com/spf13/viper    |
-| **logrus**  | 日志库       | https://github.com/sirupsen/logrus |
-| **gopsutil**| 系统监控库   | https://github.com/shirou/gopsutil |
+| 项目         | 说明         | 地址                               |
+| ------------ | ------------ | ---------------------------------- |
+| **Gin**      | Go Web 框架  | https://github.com/gin-gonic/gin   |
+| **GORM**     | Go ORM 库    | https://github.com/go-gorm/gorm    |
+| **Swagger**  | API 文档工具 | https://github.com/swaggo/swag     |
+| **JWT-Go**   | JWT 认证库   | https://github.com/golang-jwt/jwt  |
+| **Casbin**   | 权限管理库   | https://github.com/casbin/casbin   |
+| **Viper**    | 配置管理库   | https://github.com/spf13/viper     |
+| **logrus**   | 日志库       | https://github.com/sirupsen/logrus |
+| **gopsutil** | 系统监控库   | https://github.com/shirou/gopsutil |
 
 ## 📄 许可证
 

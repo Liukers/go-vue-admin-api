@@ -28,5 +28,5 @@ type SystemConfigReq struct {
 
 // SystemConfigValueReq 按键写入配置值请求参数（可视化设置表单用）
 type SystemConfigValueReq struct {
-	ConfigValue string `json:"configValue" binding:"required"`
+	ConfigValue string `json:"configValue" binding:"omitempty"`
 }

@@ -250,7 +250,7 @@ func (a *SystemUserApi) RefreshToken(c *gin.Context) {
 	middleware.RecordAuthOperationLog(c, user.ID, user.Username, "/api/v1/system/refresh-token", 1, "")
 
 	res.Success(c, map[string]interface{}{
-		"token":            newAccessToken,
+		"accessToken":      newAccessToken,
 		"expiresAt":        accessClaims.ExpiresAt.Unix(),
 		"refreshToken":     newRefreshToken,
 		"refreshExpiresAt": refreshClaims.ExpiresAt.Unix(),

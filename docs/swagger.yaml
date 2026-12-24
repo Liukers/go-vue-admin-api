@@ -79,6 +79,8 @@ definitions:
         type: string
       status:
         type: integer
+      userAgent:
+        type: string
       username:
         type: string
     type: object
@@ -112,6 +114,25 @@ definitions:
         type: integer
       username:
         type: string
+    type: object
+  models.SystemBackupRecord:
+    properties:
+      createdAt:
+        type: string
+      fileName:
+        type: string
+      filePath:
+        type: string
+      fileSize:
+        type: integer
+      id:
+        type: integer
+      message:
+        type: string
+      status:
+        type: integer
+      triggerType:
+        type: integer
     type: object
   models.SystemConfig:
     properties:
@@ -153,8 +174,6 @@ definitions:
     properties:
       configValue:
         type: string
-    required:
-    - configValue
     type: object
   models.SystemDictData:
     properties:
@@ -312,6 +331,52 @@ definitions:
       visible:
         type: integer
     type: object
+  models.SystemNotice:
+    properties:
+      content:
+        type: string
+      createdAt:
+        type: string
+      id:
+        type: integer
+      publishedAt:
+        type: string
+      publisherId:
+        type: integer
+      status:
+        type: integer
+      title:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  models.SystemNoticeMessageRes:
+    properties:
+      content:
+        type: string
+      id:
+        type: integer
+      publishedAt:
+        type: string
+      read:
+        type: boolean
+      readAt:
+        type: string
+      title:
+        type: string
+    type: object
+  models.SystemNoticeReq:
+    properties:
+      content:
+        maxLength: 10000
+        type: string
+      title:
+        maxLength: 200
+        type: string
+    required:
+    - content
+    - title
+    type: object
   models.SystemRole:
     properties:
       createdAt:
@@ -331,6 +396,56 @@ definitions:
       updatedAt:
         type: string
     type: object
+  models.SystemScheduledTask:
+    properties:
+      builtIn:
+        type: boolean
+      createdAt:
+        type: string
+      cronExpr:
+        type: string
+      id:
+        type: integer
+      lastMessage:
+        type: string
+      lastRunAt:
+        type: string
+      lastStatus:
+        type: integer
+      remark:
+        type: string
+      status:
+        type: integer
+      taskKey:
+        type: string
+      taskName:
+        type: string
+      updatedAt:
+        type: string
+    type: object
+  models.SystemScheduledTaskLog:
+    properties:
+      createdAt:
+        type: string
+      durationMs:
+        type: integer
+      finishedAt:
+        type: string
+      id:
+        type: integer
+      message:
+        type: string
+      startedAt:
+        type: string
+      status:
+        type: integer
+      taskKey:
+        type: string
+      taskName:
+        type: string
+      triggerType:
+        type: integer
+    type: object
   models.SystemSetting:
     properties:
       createdAt:
@@ -343,6 +458,45 @@ definitions:
         type: integer
       updatedAt:
         type: string
+    type: object
+  models.SystemTaskCreateReq:
+    properties:
+      cronExpr:
+        maxLength: 64
+        type: string
+      remark:
+        maxLength: 512
+        type: string
+      status:
+        enum:
+        - 1
+        - 2
+        type: integer
+      taskKey:
+        maxLength: 64
+        type: string
+    required:
+    - cronExpr
+    - taskKey
+    type: object
+  models.SystemTaskUpdateReq:
+    properties:
+      cronExpr:
+        maxLength: 64
+        type: string
+      remark:
+        maxLength: 512
+        type: string
+      status:
+        enum:
+        - 1
+        - 2
+        type: integer
+      taskKey:
+        maxLength: 64
+        type: string
+    required:
+    - cronExpr
     type: object
   models.SystemUser:
     properties:
@@ -427,13 +581,15 @@ definitions:
     type: object
   models.SystemUserLoginRes:
     properties:
+      accessToken:
+        description: 字段名保留 Token（Go 内部兼容），对外 JSON 键统一为 accessToken，与 refreshToken
+          对称
+        type: string
       expiresAt:
         type: integer
       refreshExpiresAt:
         type: integer
       refreshToken:
-        type: string
-      token:
         type: string
       userInfo:
         $ref: '#/definitions/models.SystemUser'
@@ -500,6 +656,13 @@ definitions:
         type: string
     required:
     - id
+    type: object
+  models.TaskRegistryItem:
+    properties:
+      taskKey:
+        type: string
+      taskName:
+        type: string
     type: object
   res.PageResult:
     properties:
@@ -819,7 +982,7 @@ info:
     name: MIT
     url: https://github.com/Liukers/go-vue-admin-api/blob/main/LICENSE
   title: Go-Vue-Admin API
-  version: 2.2.0
+  version: 2.3.0
 paths:
   /api/v1/demo/articles:
     get:
@@ -1003,6 +1166,170 @@ paths:
       summary: 更新文章
       tags:
       - 示例模块-文章
+  /api/v1/system/backups:
+    get:
+      parameters:
+      - description: 页码，默认1
+        in: query
+        name: page
+        type: integer
+      - description: 每页数量，默认10，最大100
+        in: query
+        name: pageSize
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 成功
+          schema:
+            allOf:
+            - $ref: '#/definitions/res.Response'
+            - properties:
+                data:
+                  allOf:
+                  - $ref: '#/definitions/res.PageResult'
+                  - properties:
+                      list:
+                        items:
+                          $ref: '#/definitions/models.SystemBackupRecord'
+                        type: array
+                    type: object
+              type: object
+      security:
+      - BearerAuth: []
+      summary: 获取备份记录列表
+      tags:
+      - 系统管理-备份恢复
+    post:
+      description: 纯Go导出全库结构与数据到 ./backups/YYYYMM/（不依赖mysqldump CLI），同步执行
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 备份成功
+          schema:
+            allOf:
+            - $ref: '#/definitions/res.Response'
+            - properties:
+                data:
+                  $ref: '#/definitions/models.SystemBackupRecord'
+              type: object
+        "500":
+          description: 备份失败
+          schema:
+            $ref: '#/definitions/res.Response'
+      security:
+      - BearerAuth: []
+      summary: 手动备份数据库
+      tags:
+      - 系统管理-备份恢复
+  /api/v1/system/backups/{id}:
+    delete:
+      description: 删除备份记录与对应文件（严格校验文件名防路径穿越）
+      parameters:
+      - description: 备份记录ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 删除成功
+          schema:
+            $ref: '#/definitions/res.Response'
+      security:
+      - BearerAuth: []
+      summary: 删除备份记录
+      tags:
+      - 系统管理-备份恢复
+  /api/v1/system/backups/{id}/download:
+    get:
+      parameters:
+      - description: 备份记录ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - text/plain
+      responses:
+        "200":
+          description: SQL 备份文件附件
+          schema:
+            type: file
+      security:
+      - BearerAuth: []
+      summary: 下载备份文件
+      tags:
+      - 系统管理-备份恢复
+  /api/v1/system/backups/{id}/restore:
+    post:
+      description: 危险操作（请在单实例维护窗口执行）：恢复前自动对当前库生成一份安全备份；逐语句执行，出错中止并返回失败，绝不假装成功
+      parameters:
+      - description: 备份记录ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 恢复成功
+          schema:
+            $ref: '#/definitions/res.Response'
+        "400":
+          description: 备份文件无效
+          schema:
+            $ref: '#/definitions/res.Response'
+        "500":
+          description: 恢复失败
+          schema:
+            $ref: '#/definitions/res.Response'
+      security:
+      - BearerAuth: []
+      summary: 从备份恢复数据库
+      tags:
+      - 系统管理-备份恢复
+  /api/v1/system/backups/operations:
+    get:
+      description: 复用操作日志，展示备份创建、下载、删除与恢复的时间、用户、耗时及失败原因；需开启操作日志
+      parameters:
+      - description: 页码，默认1
+        in: query
+        name: page
+        type: integer
+      - description: 每页数量，默认10，最大100
+        in: query
+        name: pageSize
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 成功
+          schema:
+            allOf:
+            - $ref: '#/definitions/res.Response'
+            - properties:
+                data:
+                  allOf:
+                  - $ref: '#/definitions/res.PageResult'
+                  - properties:
+                      list:
+                        items:
+                          $ref: '#/definitions/models.OperationLog'
+                        type: array
+                    type: object
+              type: object
+      security:
+      - BearerAuth: []
+      summary: 获取备份与恢复操作记录
+      tags:
+      - 系统管理-备份恢复
   /api/v1/system/captcha:
     get:
       description: 获取图片验证码，返回验证码ID和base64图片
@@ -1752,6 +2079,38 @@ paths:
       summary: 批量删除登录日志
       tags:
       - 系统管理-日志
+  /api/v1/system/login-logs/export:
+    get:
+      description: 按列表相同条件筛选，逐行查询并写入 Excel，避免大结果集占用内存
+      parameters:
+      - description: 用户名
+        in: query
+        name: username
+        type: string
+      - description: 状态：1成功 2失败
+        in: query
+        name: status
+        type: integer
+      - description: 开始时间（格式：2006-01-02）
+        in: query
+        name: startTime
+        type: string
+      - description: 结束时间（格式：2006-01-02）
+        in: query
+        name: endTime
+        type: string
+      produces:
+      - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+      responses:
+        "200":
+          description: XLSX 文件
+          schema:
+            type: file
+      security:
+      - BearerAuth: []
+      summary: 流式导出登录日志 XLSX
+      tags:
+      - 系统管理-日志
   /api/v1/system/logout:
     post:
       consumes:
@@ -1919,6 +2278,101 @@ paths:
       summary: 获取菜单树
       tags:
       - 系统管理-菜单
+  /api/v1/system/messages:
+    get:
+      parameters:
+      - description: 页码，默认1
+        in: query
+        name: page
+        type: integer
+      - description: 每页数量，默认10，最大100
+        in: query
+        name: pageSize
+        type: integer
+      - description: 仅未读：1是 0否
+        in: query
+        name: unread
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 成功
+          schema:
+            allOf:
+            - $ref: '#/definitions/res.Response'
+            - properties:
+                data:
+                  allOf:
+                  - $ref: '#/definitions/res.PageResult'
+                  - properties:
+                      list:
+                        items:
+                          $ref: '#/definitions/models.SystemNoticeMessageRes'
+                        type: array
+                    type: object
+              type: object
+      security:
+      - BearerAuth: []
+      summary: 获取当前用户公告消息
+      tags:
+      - 系统管理-通知公告
+  /api/v1/system/messages/{id}/read:
+    put:
+      parameters:
+      - description: 公告ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 已读成功
+          schema:
+            $ref: '#/definitions/res.Response'
+      security:
+      - BearerAuth: []
+      summary: 标记单条公告已读（幂等）
+      tags:
+      - 系统管理-通知公告
+  /api/v1/system/messages/read-all:
+    put:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 全部已读成功
+          schema:
+            $ref: '#/definitions/res.Response'
+      security:
+      - BearerAuth: []
+      summary: 全部公告标记已读（幂等）
+      tags:
+      - 系统管理-通知公告
+  /api/v1/system/messages/unread-count:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 成功
+          schema:
+            allOf:
+            - $ref: '#/definitions/res.Response'
+            - properties:
+                data:
+                  additionalProperties:
+                    format: int64
+                    type: integer
+                  type: object
+              type: object
+      security:
+      - BearerAuth: []
+      summary: 获取当前用户未读公告数
+      tags:
+      - 系统管理-通知公告
   /api/v1/system/monitor/server:
     get:
       description: CPU/内存/磁盘(单盘+多挂载点)/负载/网络IO/Go运行时/DB连接池/进程信息；单项采集失败降级为 0，接口不 500
@@ -1943,6 +2397,163 @@ paths:
       summary: 获取服务器监控信息
       tags:
       - 系统管理-服务监控
+  /api/v1/system/notices:
+    get:
+      parameters:
+      - description: 页码，默认1
+        in: query
+        name: page
+        type: integer
+      - description: 每页数量，默认10，最大100
+        in: query
+        name: pageSize
+        type: integer
+      - description: 标题关键词
+        in: query
+        name: keyword
+        type: string
+      - description: 状态：1草稿 2已发布 3已下线
+        in: query
+        name: status
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 成功
+          schema:
+            allOf:
+            - $ref: '#/definitions/res.Response'
+            - properties:
+                data:
+                  allOf:
+                  - $ref: '#/definitions/res.PageResult'
+                  - properties:
+                      list:
+                        items:
+                          $ref: '#/definitions/models.SystemNotice'
+                        type: array
+                    type: object
+              type: object
+      security:
+      - BearerAuth: []
+      summary: 获取公告列表
+      tags:
+      - 系统管理-通知公告
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 标题与纯文本正文
+        in: body
+        name: data
+        required: true
+        schema:
+          $ref: '#/definitions/models.SystemNoticeReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 创建成功，返回公告ID
+          schema:
+            allOf:
+            - $ref: '#/definitions/res.Response'
+            - properties:
+                data:
+                  type: integer
+              type: object
+      security:
+      - BearerAuth: []
+      summary: 新建公告（草稿）
+      tags:
+      - 系统管理-通知公告
+  /api/v1/system/notices/{id}:
+    delete:
+      parameters:
+      - description: 公告ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 删除成功
+          schema:
+            $ref: '#/definitions/res.Response'
+      security:
+      - BearerAuth: []
+      summary: 删除草稿或已下线公告
+      tags:
+      - 系统管理-通知公告
+    put:
+      consumes:
+      - application/json
+      parameters:
+      - description: 公告ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 标题与纯文本正文
+        in: body
+        name: data
+        required: true
+        schema:
+          $ref: '#/definitions/models.SystemNoticeReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 更新成功
+          schema:
+            $ref: '#/definitions/res.Response'
+      security:
+      - BearerAuth: []
+      summary: 编辑草稿或已下线公告
+      tags:
+      - 系统管理-通知公告
+  /api/v1/system/notices/{id}/offline:
+    put:
+      parameters:
+      - description: 公告ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 下线成功
+          schema:
+            $ref: '#/definitions/res.Response'
+      security:
+      - BearerAuth: []
+      summary: 下线公告
+      tags:
+      - 系统管理-通知公告
+  /api/v1/system/notices/{id}/publish:
+    put:
+      parameters:
+      - description: 公告ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 发布成功
+          schema:
+            $ref: '#/definitions/res.Response'
+      security:
+      - BearerAuth: []
+      summary: 发布公告
+      tags:
+      - 系统管理-通知公告
   /api/v1/system/online-users:
     get:
       description: 分页查询有效登录会话（未过期），包含用户、IP、UA、登录时间
@@ -2134,6 +2745,38 @@ paths:
       security:
       - BearerAuth: []
       summary: 批量删除操作日志
+      tags:
+      - 系统管理-日志
+  /api/v1/system/operation-logs/export:
+    get:
+      description: 按列表相同条件筛选，逐行查询并写入 Excel，避免大结果集占用内存
+      parameters:
+      - description: 用户名
+        in: query
+        name: username
+        type: string
+      - description: 状态：1成功 2失败
+        in: query
+        name: status
+        type: integer
+      - description: 开始时间（格式：2006-01-02）
+        in: query
+        name: startTime
+        type: string
+      - description: 结束时间（格式：2006-01-02）
+        in: query
+        name: endTime
+        type: string
+      produces:
+      - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+      responses:
+        "200":
+          description: XLSX 文件
+          schema:
+            type: file
+      security:
+      - BearerAuth: []
+      summary: 流式导出操作日志 XLSX
       tags:
       - 系统管理-日志
   /api/v1/system/refresh-token:
@@ -2515,6 +3158,202 @@ paths:
       summary: 更新系统设置
       tags:
       - 系统管理-系统设置
+  /api/v1/system/tasks:
+    get:
+      parameters:
+      - description: 页码，默认1
+        in: query
+        name: page
+        type: integer
+      - description: 每页数量，默认10，最大100
+        in: query
+        name: pageSize
+        type: integer
+      - description: 关键词（任务标识/名称）
+        in: query
+        name: keyword
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 成功
+          schema:
+            allOf:
+            - $ref: '#/definitions/res.Response'
+            - properties:
+                data:
+                  allOf:
+                  - $ref: '#/definitions/res.PageResult'
+                  - properties:
+                      list:
+                        items:
+                          $ref: '#/definitions/models.SystemScheduledTask'
+                        type: array
+                    type: object
+              type: object
+      security:
+      - BearerAuth: []
+      summary: 获取定时任务列表
+      tags:
+      - 系统管理-定时任务
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 任务信息
+        in: body
+        name: data
+        required: true
+        schema:
+          $ref: '#/definitions/models.SystemTaskCreateReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 创建成功
+          schema:
+            $ref: '#/definitions/res.Response'
+        "400":
+          description: 参数错误/任务未注册/CRON不合法
+          schema:
+            $ref: '#/definitions/res.Response'
+      security:
+      - BearerAuth: []
+      summary: 挂载定时任务
+      tags:
+      - 系统管理-定时任务
+  /api/v1/system/tasks/{id}:
+    delete:
+      description: 删除任务并摘除调度（内置任务不允许删除）
+      parameters:
+      - description: 任务ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 删除成功
+          schema:
+            $ref: '#/definitions/res.Response'
+      security:
+      - BearerAuth: []
+      summary: 删除定时任务
+      tags:
+      - 系统管理-定时任务
+    put:
+      consumes:
+      - application/json
+      description: 更新CRON表达式/启停状态/备注（内置任务不允许修改任务标识）
+      parameters:
+      - description: 任务ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 任务信息
+        in: body
+        name: data
+        required: true
+        schema:
+          $ref: '#/definitions/models.SystemTaskUpdateReq'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 更新成功
+          schema:
+            $ref: '#/definitions/res.Response'
+      security:
+      - BearerAuth: []
+      summary: 更新定时任务
+      tags:
+      - 系统管理-定时任务
+  /api/v1/system/tasks/{id}/run:
+    post:
+      description: 异步执行任务；同一任务运行中重复触发会被跳过（防并发重入）
+      parameters:
+      - description: 任务ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 已触发执行
+          schema:
+            $ref: '#/definitions/res.Response'
+      security:
+      - BearerAuth: []
+      summary: 手动触发任务
+      tags:
+      - 系统管理-定时任务
+  /api/v1/system/tasks/logs:
+    get:
+      parameters:
+      - description: 页码，默认1
+        in: query
+        name: page
+        type: integer
+      - description: 每页数量，默认10，最大100
+        in: query
+        name: pageSize
+        type: integer
+      - description: 按任务标识过滤
+        in: query
+        name: taskKey
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 成功
+          schema:
+            allOf:
+            - $ref: '#/definitions/res.Response'
+            - properties:
+                data:
+                  allOf:
+                  - $ref: '#/definitions/res.PageResult'
+                  - properties:
+                      list:
+                        items:
+                          $ref: '#/definitions/models.SystemScheduledTaskLog'
+                        type: array
+                    type: object
+              type: object
+      security:
+      - BearerAuth: []
+      summary: 获取任务执行日志
+      tags:
+      - 系统管理-定时任务
+  /api/v1/system/tasks/registry:
+    get:
+      description: 返回代码注册的任务标识与名称（供新增任务下拉，禁止任意shell/SQL）
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 成功
+          schema:
+            allOf:
+            - $ref: '#/definitions/res.Response'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/models.TaskRegistryItem'
+                  type: array
+              type: object
+      security:
+      - BearerAuth: []
+      summary: 获取已注册任务列表
+      tags:
+      - 系统管理-定时任务
   /api/v1/system/upload:
     post:
       consumes:

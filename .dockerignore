@@ -2,6 +2,7 @@
 .git
 logs/
 uploads/
+backups/
 tmp/
 .env
 # 本地配置含敏感信息，绝不进入镜像（容器内由 entrypoint 从模板生成）

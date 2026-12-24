@@ -16,6 +16,9 @@ type ApiGroup struct {
 	SystemDictApi
 	DemoArticleApi
 	SystemMonitorApi
+	SystemTaskApi
+	SystemBackupApi
+	SystemNoticeApi
 }
 
 var (
@@ -27,6 +30,9 @@ var (
 	systemConfigService  = v1.ServiceGroupApp.SystemConfigService
 	systemDictService    = v1.ServiceGroupApp.SystemDictService
 	demoArticleService   = v1.ServiceGroupApp.DemoArticleService
+	systemTaskService    = v1.ServiceGroupApp.SystemTaskService
+	systemBackupService  = v1.ServiceGroupApp.SystemBackupService
+	systemNoticeService  = v1.ServiceGroupApp.SystemNoticeService
 )
 
 var ApiGroupApp = new(ApiGroup)

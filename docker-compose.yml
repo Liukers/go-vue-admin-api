@@ -41,6 +41,7 @@ services:
       - "127.0.0.1:${API_PORT:-8080}:8080"
     volumes:
       - uploads-data:/app/uploads # 用户上传文件（头像等），必须持久化
+      - backups-data:/app/backups # SQL 备份文件，必须持久化
       - logs-data:/app/logs       # 日志按日轮转文件
     networks: [govue]
     restart: unless-stopped
@@ -58,6 +59,7 @@ services:
 volumes:
   mysql-data:   # MySQL 数据
   uploads-data: # 上传文件
+  backups-data: # SQL 备份文件
   logs-data:    # 应用日志
 
 networks:

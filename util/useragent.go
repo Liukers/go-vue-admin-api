@@ -1,105 +1,123 @@
 package util
 
-import (
-	"strings"
-)
+import "strings"
 
-// ParseUserAgent 解析 User-Agent 获取浏览器和操作系统信息
+// ParseUserAgent 解析 User-Agent 获取浏览器和操作系统信息。
 func ParseUserAgent(userAgent string) (browser, os string) {
-	if userAgent == "" {
+	if strings.TrimSpace(userAgent) == "" {
 		return "Unknown", "Unknown"
 	}
-
-	browser = parseBrowser(userAgent)
-	os = parseOS(userAgent)
-
-	return browser, os
+	return parseBrowser(userAgent), parseOS(userAgent)
 }
 
-// parseBrowser 解析浏览器
 func parseBrowser(userAgent string) string {
-	userAgent = strings.ToLower(userAgent)
+	ua := strings.ToLower(userAgent)
 
-	if strings.Contains(userAgent, "edg/") || strings.Contains(userAgent, "edge/") {
-		return "Microsoft Edge"
+	if strings.Contains(ua, "headlesschrome") {
+		return "Headless Chrome"
 	}
-
-	// Chrome 需要在 Safari 之前检查，因为 Chrome 也包含 Safari
-	if strings.Contains(userAgent, "chrome/") && !strings.Contains(userAgent, "chromium/") {
-		return "Chrome"
+	if strings.Contains(ua, "postman") {
+		return "Postman"
 	}
-
-	if strings.Contains(userAgent, "firefox/") {
-		return "Firefox"
+	if strings.Contains(ua, "curl/") {
+		return "curl"
 	}
-
-	// Safari 需要在 Chrome 之后检查
-	if strings.Contains(userAgent, "safari/") && !strings.Contains(userAgent, "chrome/") {
-		return "Safari"
+	if strings.Contains(ua, "go-http-client") {
+		return "Go HTTP Client"
 	}
-
-	if strings.Contains(userAgent, "opr/") || strings.Contains(userAgent, "opera/") {
-		return "Opera"
+	if strings.Contains(ua, "okhttp") {
+		return "OkHttp"
 	}
-
-	if strings.Contains(userAgent, "trident/") || strings.Contains(userAgent, "msie ") {
-		return "Internet Explorer"
+	if strings.Contains(ua, "python-requests") {
+		return "Python Requests"
 	}
-
-	if strings.Contains(userAgent, "micromessenger/") {
+	if strings.Contains(ua, "insomnia") {
+		return "Insomnia"
+	}
+	if strings.Contains(ua, "axios") {
+		return "Axios"
+	}
+	if strings.Contains(ua, "micromessenger") {
 		return "WeChat"
 	}
-
-	if strings.Contains(userAgent, "mobile/") {
+	if strings.Contains(ua, "webview") || strings.Contains(ua, " wv") || strings.Contains(ua, "wkwebview") {
+		return "WebView"
+	}
+	if strings.Contains(ua, "edg/") || strings.Contains(ua, "edge/") {
+		return "Microsoft Edge"
+	}
+	if strings.Contains(ua, "chromium/") {
+		return "Chromium"
+	}
+	if strings.Contains(ua, "chrome/") {
+		return "Chrome"
+	}
+	if strings.Contains(ua, "firefox/") {
+		return "Firefox"
+	}
+	if strings.Contains(ua, "safari/") && !strings.Contains(ua, "chrome/") && !strings.Contains(ua, "chromium/") && !strings.Contains(ua, "headlesschrome") {
+		return "Safari"
+	}
+	if strings.Contains(ua, "opr/") || strings.Contains(ua, "opera/") {
+		return "Opera"
+	}
+	if strings.Contains(ua, "trident/") || strings.Contains(ua, "msie ") {
+		return "Internet Explorer"
+	}
+	if strings.Contains(ua, "mobile/") {
 		return "Mobile Browser"
 	}
-
 	return "Unknown"
 }
 
-// parseOS 解析操作系统
 func parseOS(userAgent string) string {
-	userAgent = strings.ToLower(userAgent)
+	ua := strings.ToLower(userAgent)
 
-	if strings.Contains(userAgent, "windows nt 10.0") {
+	if strings.Contains(ua, "windows nt 10.0") {
 		return "Windows 10/11"
 	}
-	if strings.Contains(userAgent, "windows nt 6.3") {
+	if strings.Contains(ua, "windows nt 6.3") {
 		return "Windows 8.1"
 	}
-	if strings.Contains(userAgent, "windows nt 6.2") {
+	if strings.Contains(ua, "windows nt 6.2") {
 		return "Windows 8"
 	}
-	if strings.Contains(userAgent, "windows nt 6.1") {
+	if strings.Contains(ua, "windows nt 6.1") {
 		return "Windows 7"
 	}
-	if strings.Contains(userAgent, "windows") {
+	if strings.Contains(ua, "windows") {
 		return "Windows"
 	}
-
-	if strings.Contains(userAgent, "macintosh") || strings.Contains(userAgent, "mac os x") {
-		return "macOS"
-	}
-
-	if strings.Contains(userAgent, "iphone") {
+	if strings.Contains(ua, "iphone") {
 		return "iOS (iPhone)"
 	}
-	if strings.Contains(userAgent, "ipad") {
+	if strings.Contains(ua, "ipad") {
 		return "iOS (iPad)"
 	}
-
-	if strings.Contains(userAgent, "android") {
+	if strings.Contains(ua, "macintosh") || strings.Contains(ua, "mac os x") {
+		return "macOS"
+	}
+	if strings.Contains(ua, "android") {
 		return "Android"
 	}
-
-	if strings.Contains(userAgent, "linux") {
-		return "Linux"
+	if strings.Contains(ua, "cros") {
+		return "ChromeOS"
 	}
-
-	if strings.Contains(userAgent, "ubuntu") {
+	if strings.Contains(ua, "ubuntu") {
 		return "Ubuntu"
 	}
-
+	if strings.Contains(ua, "freebsd") {
+		return "FreeBSD"
+	}
+	if strings.Contains(ua, "openbsd") {
+		return "OpenBSD"
+	}
+	if strings.Contains(ua, "sunos") {
+		return "Solaris"
+	}
+	if strings.Contains(ua, "linux") {
+		return "Linux"
+	}
 	return "Unknown"
 }
 

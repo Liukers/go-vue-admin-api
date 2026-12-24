@@ -268,6 +268,10 @@ func (s *SystemUserService) GetUserList(page, pageSize int, keyword, status stri
 
 // Login 用户登录
 func (s *SystemUserService) Login(req *models.SystemUserLoginReq, clientIP, userAgent string) (*models.SystemUserLoginRes, error) {
+	if err := s.CheckLoginIP(clientIP); err != nil {
+		s.recordLoginLog(req.Username, clientIP, userAgent, 2, "当前 IP 地址不允许登录")
+		return nil, err
+	}
 	if !util.VerifyCaptcha(req.CaptchaId, req.CaptchaCode) {
 		s.recordLoginLog(req.Username, clientIP, userAgent, 2, "验证码错误")
 		return nil, res.NewAppErrorByCode(res.ErrorCodeCaptchaError)
@@ -442,6 +446,7 @@ func (s *SystemUserService) recordLoginLog(username, ip, userAgent string, statu
 		Location:  location,
 		Browser:   browser,
 		OS:        os,
+		UserAgent: userAgent,
 		Status:    status,
 		Message:   message,
 		CreatedAt: models.LocalTime(time.Now()),

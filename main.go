@@ -23,7 +23,7 @@ import (
 )
 
 // @title Go-Vue-Admin API
-// @version 2.2.0
+// @version 2.3.0
 // @description 基于 Go (Gin) 的轻量级 RBAC 后台管理 API 服务：双 Token 无感刷新、RBAC 权限管理、数据字典、参数配置、在线用户、服务监控。
 // @contact.name Liukers
 // @contact.url https://github.com/Liukers/go-vue-admin-api
@@ -75,8 +75,13 @@ func main() {
 	}
 
 	// 数据字典表与内置字典启动兜底（幂等）
-	if err := global.DB.AutoMigrate(&models.SystemDictType{}, &models.SystemDictData{}, &models.DemoArticle{}); err != nil {
-		global.Log.Fatalf("初始化数据字典/示例表失败: %v", err)
+	if err := global.DB.AutoMigrate(&models.SystemDictType{}, &models.SystemDictData{}, &models.DemoArticle{},
+		&models.SystemScheduledTask{}, &models.SystemScheduledTaskLog{}, &models.SystemBackupRecord{},
+		&models.SystemNotice{}, &models.SystemNoticeRead{}, &models.OperationLog{}, &models.LoginLog{}); err != nil {
+		global.Log.Fatalf("初始化数据字典/示例/任务/备份/公告/日志表失败: %v", err)
+	}
+	if err := servicesv1.EnsureBuiltinTasks(global.DB); err != nil {
+		global.Log.Errorf("内置定时任务初始化失败: %v", err)
 	}
 	if err := servicesv1.EnsureBuiltinDicts(global.DB); err != nil {
 		global.Log.Errorf("内置字典初始化失败: %v", err)
@@ -138,10 +143,15 @@ func main() {
 	v1.InitRouter(r)
 	global.Log.Info("路由初始化成功")
 
-	// 定期清理过期token黑名单并清扫过期刷新锁（每天一次）
-	cleanupCtx, stopCleanup := context.WithCancel(context.Background())
-	defer stopCleanup()
-	go middleware.StartTokenBlacklistCleanup(cleanupCtx, 24*time.Hour)
+	// 启动时保留一次性清理（原行为）；常驻每日清理由定时任务调度器接管
+	middleware.RunStartupCleanupOnce()
+
+	// 注册内置任务实现（安全边界：仅代码注册任务可被调度）
+	registerBuiltinTasks()
+
+	// 启动定时任务调度器（从 DB 加载启用任务；优雅停机时停止）
+	taskSvc := &servicesv1.SystemTaskService{}
+	taskSvc.LoadAndStart()
 
 	// 启动角色名缓存失效器，防止角色改名后操作日志长期展示旧名称
 	util.StartRoleNameCacheInvalidator()
@@ -173,9 +183,49 @@ func main() {
 		global.Log.Errorf("服务器优雅停机失败: %v", err)
 	}
 
+	// 停止新任务并取消任务上下文，最多再等待 10 秒让运行中任务收尾。
+	taskCtx, stopTasks := context.WithTimeout(context.Background(), 10*time.Second)
+	if err := taskSvc.StopScheduler(taskCtx); err != nil {
+		global.Log.Errorf("定时任务优雅停机失败: %v", err)
+	}
+	stopTasks()
+
 	// 等待日志队列消费完毕，避免进程退出时丢失日志
 	servicesv1.WaitLoginLogsFlushed(3 * time.Second)
 	middleware.WaitOperationLogsFlushed(3 * time.Second)
 
 	global.Log.Info("服务器已安全退出")
+}
+
+// registerBuiltinTasks 注册内置任务实现（main 作为组合根，连接 middleware 与 services）
+// 安全边界：只有在这里或业务代码中显式注册的任务才能被调度，禁止任意 shell/SQL
+func registerBuiltinTasks() {
+	servicesv1.RegisterTask(servicesv1.TaskKeyTokenBlacklistCleanup, "过期Token黑名单清理",
+		func(ctx context.Context) (string, error) {
+			tb := &middleware.TokenBlacklist{}
+			if err := tb.CleanupExpired(); err != nil {
+				return "", err
+			}
+			middleware.SweepExpiredRefreshLocks()
+			return "过期黑名单与刷新锁清理完成", nil
+		})
+
+	servicesv1.RegisterTask(servicesv1.TaskKeySessionCleanup, "过期登录会话清理",
+		func(ctx context.Context) (string, error) {
+			sessionSvc := &servicesv1.SystemOnlineService{}
+			if err := sessionSvc.CleanExpiredSessions(); err != nil {
+				return "", err
+			}
+			return "过期登录会话清理完成", nil
+		})
+
+	backupSvc := &servicesv1.SystemBackupService{}
+	servicesv1.RegisterTask(servicesv1.TaskKeyDBBackup, "数据库定时备份",
+		func(ctx context.Context) (string, error) {
+			record, err := backupSvc.CreateBackup(2)
+			if err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("备份文件 %s（%d 字节）", record.FileName, record.FileSize), nil
+		})
 }

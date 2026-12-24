@@ -26,6 +26,9 @@ var DefaultMenuSeeds = []DefaultMenuSeed{
 	{Key: "/system/online", ParentKey: "/system", Menu: SystemMenu{MenuName: "在线用户", MenuType: 2, Icon: "ri:group-line", Path: "/system/online", Component: "system/online/index", Perm: "system:online:view", ApiPath: "/api/v1/system/online-users", Method: "GET", Sort: 7, Status: 1, Visible: 1}},
 	{Key: "/system/dict", ParentKey: "/system", Menu: SystemMenu{MenuName: "字典管理", MenuType: 2, Icon: "ri:book-2-line", Path: "/system/dict", Component: "system/dict/index", Perm: "system:dict:view", ApiPath: "/api/v1/system/dict-types", Method: "GET", Sort: 8, Status: 1, Visible: 1}},
 	{Key: "/system/monitor", ParentKey: "/system", Menu: SystemMenu{MenuName: "服务监控", MenuType: 2, Icon: "ri:dashboard-3-line", Path: "/system/monitor", Component: "system/monitor/index", Perm: "system:monitor:view", ApiPath: "/api/v1/system/monitor/server", Method: "GET", Sort: 9, Status: 1, Visible: 1}},
+	{Key: "/system/task", ParentKey: "/system", Menu: SystemMenu{MenuName: "定时任务", MenuType: 2, Icon: "ri:time-line", Path: "/system/task", Component: "system/task/index", Perm: "system:task:view", ApiPath: "/api/v1/system/tasks", Method: "GET", Sort: 10, Status: 1, Visible: 1}},
+	{Key: "/system/backup", ParentKey: "/system", Menu: SystemMenu{MenuName: "备份恢复", MenuType: 2, Icon: "ri:database-2-line", Path: "/system/backup", Component: "system/backup/index", Perm: "system:backup:view", ApiPath: "/api/v1/system/backups", Method: "GET", Sort: 11, Status: 1, Visible: 1}},
+	{Key: "/system/notice", ParentKey: "/system", Menu: SystemMenu{MenuName: "通知公告", MenuType: 2, Icon: "ri:notification-3-line", Path: "/system/notice", Component: "system/notice/index", Perm: "system:notice:view", ApiPath: "/api/v1/system/notices", Method: "GET", Sort: 12, Status: 1, Visible: 1}},
 	{Key: "/demo", Menu: SystemMenu{MenuName: "示例模块", MenuType: 1, Icon: "ri:flask-line", Path: "/demo", Perm: "demo:view", Sort: 2, Status: 1, Visible: 1}},
 	{Key: "/demo/article", ParentKey: "/demo", Menu: SystemMenu{MenuName: "文章管理", MenuType: 2, Icon: "ri:article-line", Path: "/demo/article", Component: "demo/article/index", Perm: "demo:article:view", ApiPath: "/api/v1/demo/articles", Method: "GET", Sort: 1, Status: 1, Visible: 1}},
 
@@ -55,12 +58,12 @@ var DefaultMenuSeeds = []DefaultMenuSeed{
 	{Key: "system:setting:edit", ParentKey: "/system/setting", Menu: SystemMenu{MenuName: "保存设置", MenuType: 3, Perm: "system:setting:edit", ApiPath: "/api/v1/system/settings,/api/v1/system/configs/key/:key", Method: "PUT", Sort: 1, Status: 1, Visible: 1}},
 
 	// ==================== 按钮：操作日志 ====================
-	{Key: "system:log:operation:view", ParentKey: "/system/log/operation", Menu: SystemMenu{MenuName: "查看操作日志", MenuType: 3, Perm: "system:log:operation:view", ApiPath: "/api/v1/system/operation-logs", Method: "GET", Sort: 0, Status: 1, Visible: 1}},
+	{Key: "system:log:operation:view", ParentKey: "/system/log/operation", Menu: SystemMenu{MenuName: "查看操作日志", MenuType: 3, Perm: "system:log:operation:view", ApiPath: "/api/v1/system/operation-logs,/api/v1/system/operation-logs/export", Method: "GET", Sort: 0, Status: 1, Visible: 1}},
 	{Key: "system:log:operation:delete", ParentKey: "/system/log/operation", Menu: SystemMenu{MenuName: "删除日志", MenuType: 3, Perm: "system:log:operation:delete", ApiPath: "/api/v1/system/operation-logs/:id", Method: "DELETE", Sort: 1, Status: 1, Visible: 1}},
 	{Key: "system:log:operation:clear", ParentKey: "/system/log/operation", Menu: SystemMenu{MenuName: "清空日志", MenuType: 3, Perm: "system:log:operation:clear", ApiPath: "/api/v1/system/operation-logs,/api/v1/system/operation-logs/batch", Method: "DELETE", Sort: 2, Status: 1, Visible: 1}},
 
 	// ==================== 按钮：登录日志 ====================
-	{Key: "system:log:login:view", ParentKey: "/system/log/login", Menu: SystemMenu{MenuName: "查看登录日志", MenuType: 3, Perm: "system:log:login:view", ApiPath: "/api/v1/system/login-logs", Method: "GET", Sort: 0, Status: 1, Visible: 1}},
+	{Key: "system:log:login:view", ParentKey: "/system/log/login", Menu: SystemMenu{MenuName: "查看登录日志", MenuType: 3, Perm: "system:log:login:view", ApiPath: "/api/v1/system/login-logs,/api/v1/system/login-logs/export", Method: "GET", Sort: 0, Status: 1, Visible: 1}},
 	{Key: "system:log:login:delete", ParentKey: "/system/log/login", Menu: SystemMenu{MenuName: "删除日志", MenuType: 3, Perm: "system:log:login:delete", ApiPath: "/api/v1/system/login-logs/:id", Method: "DELETE", Sort: 1, Status: 1, Visible: 1}},
 	{Key: "system:log:login:clear", ParentKey: "/system/log/login", Menu: SystemMenu{MenuName: "清空日志", MenuType: 3, Perm: "system:log:login:clear", ApiPath: "/api/v1/system/login-logs,/api/v1/system/login-logs/batch", Method: "DELETE", Sort: 2, Status: 1, Visible: 1}},
 
@@ -85,4 +88,24 @@ var DefaultMenuSeeds = []DefaultMenuSeed{
 	{Key: "demo:article:add", ParentKey: "/demo/article", Menu: SystemMenu{MenuName: "新增文章", MenuType: 3, Perm: "demo:article:add", ApiPath: "/api/v1/demo/articles", Method: "POST", Sort: 1, Status: 1, Visible: 1}},
 	{Key: "demo:article:edit", ParentKey: "/demo/article", Menu: SystemMenu{MenuName: "编辑文章", MenuType: 3, Perm: "demo:article:edit", ApiPath: "/api/v1/demo/articles/:id", Method: "PUT", Sort: 2, Status: 1, Visible: 1}},
 	{Key: "demo:article:delete", ParentKey: "/demo/article", Menu: SystemMenu{MenuName: "删除文章", MenuType: 3, Perm: "demo:article:delete", ApiPath: "/api/v1/demo/articles/:id", Method: "DELETE", Sort: 3, Status: 1, Visible: 1}},
+
+	// ==================== 按钮：定时任务 ====================
+	{Key: "system:task:view", ParentKey: "/system/task", Menu: SystemMenu{MenuName: "查看任务", MenuType: 3, Perm: "system:task:view", ApiPath: "/api/v1/system/tasks,/api/v1/system/tasks/registry,/api/v1/system/tasks/logs", Method: "GET", Sort: 0, Status: 1, Visible: 1}},
+	{Key: "system:task:add", ParentKey: "/system/task", Menu: SystemMenu{MenuName: "新增任务", MenuType: 3, Perm: "system:task:add", ApiPath: "/api/v1/system/tasks", Method: "POST", Sort: 1, Status: 1, Visible: 1}},
+	{Key: "system:task:edit", ParentKey: "/system/task", Menu: SystemMenu{MenuName: "编辑任务", MenuType: 3, Perm: "system:task:edit", ApiPath: "/api/v1/system/tasks/:id", Method: "PUT", Sort: 2, Status: 1, Visible: 1}},
+	{Key: "system:task:delete", ParentKey: "/system/task", Menu: SystemMenu{MenuName: "删除任务", MenuType: 3, Perm: "system:task:delete", ApiPath: "/api/v1/system/tasks/:id", Method: "DELETE", Sort: 3, Status: 1, Visible: 1}},
+	{Key: "system:task:run", ParentKey: "/system/task", Menu: SystemMenu{MenuName: "手动执行", MenuType: 3, Perm: "system:task:run", ApiPath: "/api/v1/system/tasks/:id/run", Method: "POST", Sort: 4, Status: 1, Visible: 1}},
+
+	// ==================== 按钮：备份恢复 ====================
+	{Key: "system:backup:view", ParentKey: "/system/backup", Menu: SystemMenu{MenuName: "查看备份", MenuType: 3, Perm: "system:backup:view", ApiPath: "/api/v1/system/backups,/api/v1/system/backups/operations,/api/v1/system/backups/:id/download", Method: "GET", Sort: 0, Status: 1, Visible: 1}},
+	{Key: "system:backup:add", ParentKey: "/system/backup", Menu: SystemMenu{MenuName: "手动备份", MenuType: 3, Perm: "system:backup:add", ApiPath: "/api/v1/system/backups", Method: "POST", Sort: 1, Status: 1, Visible: 1}},
+	{Key: "system:backup:delete", ParentKey: "/system/backup", Menu: SystemMenu{MenuName: "删除备份", MenuType: 3, Perm: "system:backup:delete", ApiPath: "/api/v1/system/backups/:id", Method: "DELETE", Sort: 2, Status: 1, Visible: 1}},
+	{Key: "system:backup:restore", ParentKey: "/system/backup", Menu: SystemMenu{MenuName: "恢复备份", MenuType: 3, Perm: "system:backup:restore", ApiPath: "/api/v1/system/backups/:id/restore", Method: "POST", Sort: 3, Status: 1, Visible: 1}},
+
+	// ==================== 按钮：通知公告 ====================
+	{Key: "system:notice:view", ParentKey: "/system/notice", Menu: SystemMenu{MenuName: "查看公告", MenuType: 3, Perm: "system:notice:view", ApiPath: "/api/v1/system/notices", Method: "GET", Sort: 0, Status: 1, Visible: 1}},
+	{Key: "system:notice:add", ParentKey: "/system/notice", Menu: SystemMenu{MenuName: "新增公告", MenuType: 3, Perm: "system:notice:add", ApiPath: "/api/v1/system/notices", Method: "POST", Sort: 1, Status: 1, Visible: 1}},
+	{Key: "system:notice:edit", ParentKey: "/system/notice", Menu: SystemMenu{MenuName: "编辑公告", MenuType: 3, Perm: "system:notice:edit", ApiPath: "/api/v1/system/notices/:id", Method: "PUT", Sort: 2, Status: 1, Visible: 1}},
+	{Key: "system:notice:delete", ParentKey: "/system/notice", Menu: SystemMenu{MenuName: "删除公告", MenuType: 3, Perm: "system:notice:delete", ApiPath: "/api/v1/system/notices/:id", Method: "DELETE", Sort: 3, Status: 1, Visible: 1}},
+	{Key: "system:notice:publish", ParentKey: "/system/notice", Menu: SystemMenu{MenuName: "发布与下线", MenuType: 3, Perm: "system:notice:publish", ApiPath: "/api/v1/system/notices/:id/publish,/api/v1/system/notices/:id/offline", Method: "PUT", Sort: 4, Status: 1, Visible: 1}},
 }

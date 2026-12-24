@@ -17,6 +17,9 @@ var systemUploadApi = v1.ApiGroupApp.SystemUploadApi
 var systemConfigApi = v1.ApiGroupApp.SystemConfigApi
 var systemDictApi = v1.ApiGroupApp.SystemDictApi
 var systemMonitorApi = v1.ApiGroupApp.SystemMonitorApi
+var systemTaskApi = v1.ApiGroupApp.SystemTaskApi
+var systemBackupApi = v1.ApiGroupApp.SystemBackupApi
+var systemNoticeApi = v1.ApiGroupApp.SystemNoticeApi
 
 // InitSystemRouter 初始化系统管理路由
 func InitSystemRouter(rg *gin.RouterGroup) {
@@ -28,9 +31,10 @@ func InitSystemRouter(rg *gin.RouterGroup) {
 		router.POST("/login", middleware.LoginRateLimit(), systemApi.Login)
 		router.POST("/refresh-token", middleware.LoginRateLimit(), systemApi.RefreshToken)
 
+		// 登出与业务接口使用独立分组；对同一父组重复 Use 会让后续路由继承两套中间件。
 		// 登出接口需要认证：未携带有效 token 时无法调用，防止被无限制地刷黑名单；
 		// 挂操作日志中间件补记登出审计（该端点不在下方认证路由组内）
-		authOnlyRouter := router.Use(
+		authOnlyRouter := router.Group("",
 			middleware.TokenBlacklistMiddleware(),
 			middleware.JWTAuth(),
 			middleware.OperationLog(),
@@ -41,7 +45,7 @@ func InitSystemRouter(rg *gin.RouterGroup) {
 		// 注意：黑名单检查必须在 JWTAuth 之前——
 		// JWTAuth 会对临期token自动换发新token，已拉黑token若先通过JWTAuth，
 		// 即使请求被拒也能从响应头拿到新token（黑名单被绕过）
-		authRouter := router.Use(
+		authRouter := router.Group("",
 			middleware.TokenBlacklistMiddleware(),
 			middleware.JWTAuth(),
 			middleware.CasbinAuth(),
@@ -118,13 +122,44 @@ func InitSystemRouter(rg *gin.RouterGroup) {
 			// 服务监控（菜单 perm system:monitor:view，策略由菜单 api_path 生成）
 			authRouter.GET("/monitor/server", systemMonitorApi.GetServerMonitor)
 
+			// 定时任务（仅代码注册任务，禁止任意 shell/SQL）
+			authRouter.GET("/tasks", systemTaskApi.GetTaskList)
+			authRouter.GET("/tasks/registry", systemTaskApi.GetTaskRegistry)
+			authRouter.POST("/tasks", systemTaskApi.CreateTask)
+			authRouter.PUT("/tasks/:id", systemTaskApi.UpdateTask)
+			authRouter.DELETE("/tasks/:id", systemTaskApi.DeleteTask)
+			authRouter.POST("/tasks/:id/run", systemTaskApi.RunTaskNow)
+			authRouter.GET("/tasks/logs", systemTaskApi.GetTaskLogs)
+
+			// 数据备份与恢复
+			authRouter.GET("/backups", systemBackupApi.GetBackupList)
+			authRouter.GET("/backups/operations", systemBackupApi.GetOperationLogs)
+			authRouter.POST("/backups", systemBackupApi.CreateBackup)
+			authRouter.GET("/backups/:id/download", systemBackupApi.DownloadBackup)
+			authRouter.DELETE("/backups/:id", systemBackupApi.DeleteBackup)
+			authRouter.POST("/backups/:id/restore", systemBackupApi.RestoreBackup)
+
+			// 通知公告管理与当前用户消息中心
+			authRouter.GET("/notices", systemNoticeApi.GetNoticeList)
+			authRouter.POST("/notices", systemNoticeApi.CreateNotice)
+			authRouter.PUT("/notices/:id", systemNoticeApi.UpdateNotice)
+			authRouter.DELETE("/notices/:id", systemNoticeApi.DeleteNotice)
+			authRouter.PUT("/notices/:id/publish", systemNoticeApi.PublishNotice)
+			authRouter.PUT("/notices/:id/offline", systemNoticeApi.OfflineNotice)
+			authRouter.GET("/messages", systemNoticeApi.GetMessages)
+			authRouter.GET("/messages/unread-count", systemNoticeApi.GetUnreadCount)
+			authRouter.PUT("/messages/read-all", systemNoticeApi.MarkAllMessagesRead)
+			authRouter.PUT("/messages/:id/read", systemNoticeApi.MarkMessageRead)
+
 			// 日志管理
 			// 操作日志
+			authRouter.GET("/operation-logs/export", systemLogApi.ExportOperationLogs)
 			authRouter.GET("/operation-logs", systemLogApi.GetOperationLogList)
 			authRouter.DELETE("/operation-logs/:id", systemLogApi.DeleteOperationLog)
 			authRouter.DELETE("/operation-logs/batch", systemLogApi.BatchDeleteOperationLogs)
 			authRouter.DELETE("/operation-logs", systemLogApi.ClearOperationLog)
 			// 登录日志
+			authRouter.GET("/login-logs/export", systemLogApi.ExportLoginLogs)
 			authRouter.GET("/login-logs", systemLogApi.GetLoginLogList)
 			authRouter.DELETE("/login-logs/:id", systemLogApi.DeleteLoginLog)
 			authRouter.DELETE("/login-logs/batch", systemLogApi.BatchDeleteLoginLogs)

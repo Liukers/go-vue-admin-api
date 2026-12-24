@@ -190,3 +190,36 @@ func TestRuntimeReadSysPrefixOnly(t *testing.T) {
 		t.Error("批量读取不得返回非 sys. 前缀键的值")
 	}
 }
+
+func TestUpdateConfigByKeyAllowsEmptyIPList(t *testing.T) {
+	setupConfigApiDB(t)
+	a := &SystemConfigApi{}
+	svc := &servicesv1.SystemConfigService{}
+
+	for _, key := range []string{constants.ConfigKeyLoginIPWhitelist, constants.ConfigKeyLoginIPBlacklist} {
+		if err := global.DB.Create(&models.SystemConfig{
+			ConfigKey: key, ConfigValue: "127.0.0.1", ConfigName: "测试", BuiltIn: true,
+		}).Error; err != nil {
+			t.Fatalf("写入 IP 测试配置失败: %v", err)
+		}
+		resp := doConfigRequest(t, func(c *gin.Context) {
+			c.Params = gin.Params{{Key: "key", Value: key}}
+			a.UpdateConfigByKey(c)
+		}, "PUT", "/api/v1/system/configs/key/"+key, strings.NewReader(`{"configValue":""}`))
+		if resp.Code != res.SuccessCode {
+			t.Errorf("%s 清空失败: code=%d message=%s", key, resp.Code, resp.Message)
+		}
+		if value, found := svc.GetConfigValue(key); !found || value != "" {
+			t.Errorf("%s 清空后 value=%q found=%v", key, value, found)
+		}
+	}
+
+	resp := doConfigRequest(t, func(c *gin.Context) {
+		c.Params = gin.Params{{Key: "key", Value: constants.ConfigKeyLoginMaxRetry}}
+		a.UpdateConfigByKey(c)
+	}, "PUT", "/api/v1/system/configs/key/"+constants.ConfigKeyLoginMaxRetry,
+		strings.NewReader(`{"configValue":""}`))
+	if resp.Code != res.ErrorCodeParamInvalid {
+		t.Errorf("数值键空值仍应按规则拒绝: code=%d", resp.Code)
+	}
+}

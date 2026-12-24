@@ -282,6 +282,10 @@ func ValidateBuiltinConfigValue(key, value string) error {
 		if err := validateExtsValue(value); err != nil {
 			return err
 		}
+	case constants.ConfigRuleIPList:
+		if err := validateLoginIPRuleValue(value); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -369,6 +373,18 @@ var builtinConfigSeeds = []builtinConfigSeed{
 		Name:    "登录锁定时长",
 		Remark:  "内置配置：账户锁定分钟数，默认 30；锁定期内正确密码可登录并解锁" + builtinRemarkSuffix,
 		Default: "30",
+	},
+	{
+		Key:     constants.ConfigKeyLoginIPWhitelist,
+		Name:    "登录 IP 白名单",
+		Remark:  "内置配置：允许的登录 IP/CIDR，逗号或换行分隔；留空表示不限制" + builtinRemarkSuffix,
+		Default: "",
+	},
+	{
+		Key:     constants.ConfigKeyLoginIPBlacklist,
+		Name:    "登录 IP 黑名单",
+		Remark:  "内置配置：禁止登录的 IP/CIDR，逗号或换行分隔；优先级高于白名单" + builtinRemarkSuffix,
+		Default: "",
 	},
 	{
 		Key:     constants.ConfigKeyUploadMaxSizeMB,

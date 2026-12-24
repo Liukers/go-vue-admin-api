@@ -53,6 +53,31 @@ func TestInitRouterNoConflict(t *testing.T) {
 		"POST /api/v1/demo/articles":                 false,
 		"PUT /api/v1/demo/articles/:id":              false,
 		"DELETE /api/v1/demo/articles/:id":           false,
+		"GET /api/v1/system/tasks":                   false,
+		"GET /api/v1/system/tasks/registry":          false,
+		"POST /api/v1/system/tasks":                  false,
+		"PUT /api/v1/system/tasks/:id":               false,
+		"DELETE /api/v1/system/tasks/:id":            false,
+		"POST /api/v1/system/tasks/:id/run":          false,
+		"GET /api/v1/system/tasks/logs":              false,
+		"GET /api/v1/system/backups":                 false,
+		"GET /api/v1/system/backups/operations":      false,
+		"POST /api/v1/system/backups":                false,
+		"GET /api/v1/system/backups/:id/download":    false,
+		"DELETE /api/v1/system/backups/:id":          false,
+		"POST /api/v1/system/backups/:id/restore":    false,
+		"GET /api/v1/system/notices":                 false,
+		"POST /api/v1/system/notices":                false,
+		"PUT /api/v1/system/notices/:id":             false,
+		"DELETE /api/v1/system/notices/:id":          false,
+		"PUT /api/v1/system/notices/:id/publish":     false,
+		"PUT /api/v1/system/notices/:id/offline":     false,
+		"GET /api/v1/system/messages":                false,
+		"GET /api/v1/system/messages/unread-count":   false,
+		"PUT /api/v1/system/messages/read-all":       false,
+		"PUT /api/v1/system/messages/:id/read":       false,
+		"GET /api/v1/system/operation-logs/export":   false,
+		"GET /api/v1/system/login-logs/export":       false,
 	}
 	for _, ri := range r.Routes() {
 		key := ri.Method + " " + ri.Path
@@ -78,5 +103,34 @@ func TestUploadsStaticNosniff(t *testing.T) {
 	r.ServeHTTP(w, httptest.NewRequest("GET", "/uploads/nonexistent.png", nil))
 	if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Errorf("X-Content-Type-Options = %q, 期望 nosniff", got)
+	}
+}
+
+func TestSystemRoutesUseSingleMiddlewareChain(t *testing.T) {
+	oldMode := gin.Mode()
+	oldDebugPrint := gin.DebugPrintRouteFunc
+	gin.SetMode(gin.DebugMode)
+	handlerCounts := make(map[string]int)
+	gin.DebugPrintRouteFunc = func(httpMethod, absolutePath, _ string, nuHandlers int) {
+		handlerCounts[httpMethod+" "+absolutePath] = nuHandlers
+	}
+	defer func() {
+		gin.DebugPrintRouteFunc = oldDebugPrint
+		gin.SetMode(oldMode)
+	}()
+
+	r := gin.New()
+	InitRouter(r)
+
+	// gin.New + CORS + 五个认证/日志/限流中间件 + handler = 7。
+	// 重复 Use 会叠加黑名单、JWT 与操作日志中间件，使数量升到 10。
+	for _, key := range []string{
+		"GET /api/v1/system/backups",
+		"POST /api/v1/system/backups",
+		"POST /api/v1/system/backups/:id/restore",
+	} {
+		if got := handlerCounts[key]; got != 7 {
+			t.Errorf("%s 中间件链长度 = %d, 期望 7", key, got)
+		}
 	}
 }

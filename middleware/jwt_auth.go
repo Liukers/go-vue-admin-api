@@ -40,8 +40,8 @@ func ReleaseRefreshLock(userID uint) {
 	tokenRefreshLocks.Delete(fmt.Sprintf("refresh:%d", userID))
 }
 
-// sweepExpiredRefreshLocks 清理已过期的刷新锁条目（避免 map 只增不减）
-func sweepExpiredRefreshLocks() {
+// SweepExpiredRefreshLocks 清理已过期的刷新锁条目（避免 map 只增不减）
+func SweepExpiredRefreshLocks() {
 	now := time.Now()
 	tokenRefreshLocks.Range(func(key, val any) bool {
 		if lockUntil, ok := val.(time.Time); ok && now.After(lockUntil) {
